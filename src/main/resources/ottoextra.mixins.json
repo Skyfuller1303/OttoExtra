@@ -14,6 +14,7 @@
     "PlayerListHudMixin",
     "compat.bettertab.BetterTabToolsMixin",
     "PlayerEntityRendererMixin",
+    "PlayerAilmentPoseMixin",
     "EntityGlowMixin",
     "AnimalObservationMixin",
     "EntityRendererMixin",

@@ -72,13 +72,15 @@ public final class AilmentTrace {
         ClientTickEvents.END_CLIENT_TICK.register(AilmentTrace::tick);
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> resetSession(true));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> resetSession(false));
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommandManager.literal("ottoextra")
-                        .then(ClientCommandManager.literal("leiden")
-                                .then(ClientCommandManager.literal("debug")
-                                        .executes(context -> runDebugCommand(context.getSource())))
-                                .then(ClientCommandManager.literal("check")
-                                        .executes(context -> runCheckCommand(context.getSource()))))));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            var leiden = ClientCommandManager.literal("leiden")
+                    .then(ClientCommandManager.literal("debug")
+                            .executes(context -> runDebugCommand(context.getSource())))
+                    .then(ClientCommandManager.literal("check")
+                            .executes(context -> runCheckCommand(context.getSource())));
+            AilmentPreview.registerCommand(leiden);
+            dispatcher.register(ClientCommandManager.literal("ottoextra").then(leiden));
+        });
     }
 
     /** Info line under the logger ottoextra/leiden if the trace setting is on (used by the check scheduler). */

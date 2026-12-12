@@ -427,6 +427,12 @@ public final class OttoExtraConfig {
         public boolean serverCopy = false;
         /** Small HUD list of the own conditions. */
         public boolean hud = false;
+        /** Enables local character effects for conditions. */
+        public boolean effects = true;
+        /** Shows character effects on the local player in third person. */
+        public boolean effectsSelf = false;
+        /** Allows movement and pose animations for character effects. */
+        public boolean effectAnimations = true;
         public String hudCorner = "TOP_LEFT";
         public int hudOffsetX = 4;
         public int hudOffsetY = 60;

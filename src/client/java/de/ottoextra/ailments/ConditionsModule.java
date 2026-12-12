@@ -11,6 +11,7 @@ import de.ottoextra.verify.AccountLinkCredentials;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
@@ -19,11 +20,13 @@ import net.minecraft.network.packet.c2s.play.CloseHandledScreenC2SPacket;
 import net.minecraft.screen.GenericContainerScreenHandler;
 import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.component.DataComponentTypes;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +92,7 @@ public final class ConditionsModule implements OttoExtraModule {
     private float lastHealth = -1f;
     private long lastDamageAt = Long.MIN_VALUE / 2;
     private long lastAttackAt = Long.MIN_VALUE / 2;
+    private long lastEntityAttackAt = Long.MIN_VALUE / 2;
 
     // Sharing.
     private volatile boolean inFlight;
@@ -106,7 +110,22 @@ public final class ConditionsModule implements OttoExtraModule {
     public void onInitializeClient(OttoExtraContext ctx) {
         this.context = ctx;
         instance = this;
+        AilmentEffects.register();
+        // Holding the attack key also breaks blocks. Only an entity attack starts the visual cooldown.
+        AttackEntityCallback.EVENT.register((player, world, hand, target, hit) -> {
+            if (player instanceof ClientPlayerEntity && !player.isSpectator() && target instanceof LivingEntity) {
+                lastEntityAttackAt = System.currentTimeMillis();
+            }
+            return ActionResult.PASS;
+        });
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            long now = System.currentTimeMillis();
+            boolean server = onOttonien(client);
+            boolean combat = server && (now - lastDamageAt < AutoCheckGuard.COMBAT_COOLDOWN_MS
+                    || now - lastEntityAttackAt < AutoCheckGuard.COMBAT_COOLDOWN_MS);
+            AilmentEffects.tick(client, server, combat);
+        });
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!overlay && MenuReader.isOpenMessage(message.getString())) {
                 expectMenuUntil = System.currentTimeMillis() + EXPECT_MENU_MS;
@@ -174,6 +193,9 @@ public final class ConditionsModule implements OttoExtraModule {
     }
 
     private void reset() {
+        AilmentEffects.reset();
+        lastHealth = -1;
+        lastDamageAt = lastAttackAt = lastEntityAttackAt = Long.MIN_VALUE / 2;
         hidden.finish(System.currentTimeMillis());
         hiddenHandler = null;
         phase = Phase.IDLE;

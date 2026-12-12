@@ -37,6 +37,7 @@ public abstract class PlayerEntityRendererMixin {
         // NICHT state.playerName setzen — Vanilla rendert das als eigene
         // Label-Zeile (Doppel-Nametag); Accountname separat merken
         NametagService.rememberPlayer(state, entity);
+        de.ottoextra.ailments.AilmentEffects.extract(entity, state, tickProgress);
     }
 
     @Inject(method = "hasLabel(Lnet/minecraft/entity/PlayerLikeEntity;D)Z",
