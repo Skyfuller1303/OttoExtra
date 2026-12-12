@@ -103,12 +103,7 @@ class RegionDataServiceBootstrapTest {
                     .filter(faction -> "Ramberg".equals(faction.name()))
                     .isPresent());
         } finally {
-            service.shutdown();
-            // shutdownNow interrupts writes but does not wait for them to release the temporary directory.
-            var field = RegionDataService.class.getDeclaredField("scheduler");
-            field.setAccessible(true);
-            var scheduler = (ScheduledExecutorService) field.get(service);
-            assertTrue(scheduler.awaitTermination(5, TimeUnit.SECONDS));
+            shutdownAndAwait(service);
         }
     }
 
@@ -147,12 +142,12 @@ class RegionDataServiceBootstrapTest {
             cursor.setAccessible(true);
             assertEquals(2L, cursor.getLong(service));
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
     @Test
-    void canonicalUnlandedFactionOverridesStaleRegionSummary(@TempDir Path tempDir) {
+    void canonicalUnlandedFactionOverridesStaleRegionSummary(@TempDir Path tempDir) throws Exception {
         OttoExtraApiClient unusedApi = (OttoExtraApiClient) Proxy.newProxyInstance(
                 OttoExtraApiClient.class.getClassLoader(), new Class<?>[]{OttoExtraApiClient.class},
                 (proxy, method, args) -> { throw new AssertionError(method.getName()); });
@@ -169,12 +164,12 @@ class RegionDataServiceBootstrapTest {
             assertTrue(service.factionForRegion("Nordmark").isEmpty());
             assertFalse(service.factionByKey("Nordmark").isPresent());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
     @Test
-    void freeRegionNameDoesNotResolveToUnlandedFactionAlias(@TempDir Path tempDir) {
+    void freeRegionNameDoesNotResolveToUnlandedFactionAlias(@TempDir Path tempDir) throws Exception {
         OttoExtraApiClient unusedApi = (OttoExtraApiClient) Proxy.newProxyInstance(
                 OttoExtraApiClient.class.getClassLoader(), new Class<?>[]{OttoExtraApiClient.class},
                 (proxy, method, args) -> { throw new AssertionError(method.getName()); });
@@ -188,12 +183,12 @@ class RegionDataServiceBootstrapTest {
                     """), true);
             assertTrue(service.factionForRegion("Nordmark").isEmpty());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
     @Test
-    void prefixedFactionRegionIdMatchesNumericRegionId(@TempDir Path tempDir) {
+    void prefixedFactionRegionIdMatchesNumericRegionId(@TempDir Path tempDir) throws Exception {
         OttoExtraApiClient unusedApi = (OttoExtraApiClient) Proxy.newProxyInstance(
                 OttoExtraApiClient.class.getClassLoader(), new Class<?>[]{OttoExtraApiClient.class},
                 (proxy, method, args) -> { throw new AssertionError(method.getName()); });
@@ -210,7 +205,7 @@ class RegionDataServiceBootstrapTest {
 
             assertEquals("faction", service.factionForRegion("Nordmark").orElseThrow().uuid());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -270,7 +265,7 @@ class RegionDataServiceBootstrapTest {
             assertFalse(service.bootstrapCompletion().isCancelled());
             assertTrue(service.factionByUuid("f").isPresent());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -294,7 +289,7 @@ class RegionDataServiceBootstrapTest {
             assertTrue(service.bootstrapCompletion().isDone());
             assertFalse(service.bootstrapCompletion().isCancelled());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -332,7 +327,7 @@ class RegionDataServiceBootstrapTest {
             assertTrue(service.regionByName("lehen_29").isEmpty());
             assertTrue(service.factionByUuid("new").isEmpty());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -363,7 +358,7 @@ class RegionDataServiceBootstrapTest {
             service.runWatchdog();
             assertEquals(1, calls.size());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -384,7 +379,7 @@ class RegionDataServiceBootstrapTest {
             assertEquals("Waldbrück", service.regionByName("lehen_29").orElseThrow().name());
             assertTrue(service.diagnosticStatus().contains("Regionen="));
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -404,12 +399,12 @@ class RegionDataServiceBootstrapTest {
             service.refreshNow();
             assertEquals(2, calls.size());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
     @Test
-    void changeListenerRunsForAppliedEnvelopesAndIsolatesFailures(@TempDir Path tempDir) {
+    void changeListenerRunsForAppliedEnvelopesAndIsolatesFailures(@TempDir Path tempDir) throws Exception {
         RegionDataService service = new RegionDataService(bootstrapApi(new ArrayList<>()), 30,
                 tempDir.resolve("snapshot.json"));
         try {
@@ -424,7 +419,7 @@ class RegionDataServiceBootstrapTest {
                     service.applyEnvelope(envelope(COMPLETE_BOOTSTRAP), true));
             assertEquals(1, changes.get());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -442,7 +437,7 @@ class RegionDataServiceBootstrapTest {
             service.runWatchdog();
             assertEquals(0, calls.size());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
     }
 
@@ -490,8 +485,17 @@ class RegionDataServiceBootstrapTest {
             service.forceRefresh();
             assertEquals(1, regionListCalls.get());
         } finally {
-            service.shutdown();
+            shutdownAndAwait(service);
         }
+    }
+
+    private static void shutdownAndAwait(RegionDataService service) throws Exception {
+        service.shutdown();
+        // shutdownNow interrupts writes but does not wait for them to release the temporary directory.
+        var field = RegionDataService.class.getDeclaredField("scheduler");
+        field.setAccessible(true);
+        var scheduler = (ScheduledExecutorService) field.get(service);
+        assertTrue(scheduler.awaitTermination(5, TimeUnit.SECONDS), "Region scheduler did not terminate");
     }
 
     private static ApiEnvelope envelope(String json) {
