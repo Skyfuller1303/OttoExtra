@@ -60,9 +60,9 @@ final class ResourceTerritories {
         return cleanFactionName(holder.name(), fromDetail);
     }
 
-    /** The region's own faction name wins, then the full record; placeholders count as none. */
+    /** The full faction record name wins, then the name embedded in the region; placeholders count as none. */
     static String cleanFactionName(String regionFactionName, String recordName) {
-        for (String candidate : new String[] {regionFactionName, recordName}) {
+        for (String candidate : new String[] {recordName, regionFactionName}) {
             if (candidate == null) continue;
             String name = candidate.strip();
             if (name.isEmpty() || name.equals("-") || name.equalsIgnoreCase("Unbekanntes Gefolge")

@@ -49,6 +49,20 @@ class MeetPersonScreenTest {
     }
 
     @Test
+    void meetingApiOnlyPersonMakesNameKnownForChatTablistAndNametag() {
+        var before = store.find(CANONICAL, ACCOUNT).orElseThrow();
+        before.knowledgeState = de.ottoextra.rpnames.model.KnowledgeState.API_IMPORTED;
+        assertFalse(RpNamesServices.isKnownForDisplay(before));
+        assertFalse(RpNamesServices.isKnownForNametag(before, true));
+
+        MeetPersonScreen.saveIdentity(ACCOUNT, CANONICAL, "Wilhelm", "Graf");
+
+        var after = RpNamesServices.displayProfile(CANONICAL, ACCOUNT).orElseThrow();
+        assertTrue(RpNamesServices.isKnownForDisplay(after));
+        assertTrue(RpNamesServices.isKnownForNametag(after, false));
+    }
+
+    @Test
     void activeProxyUsesImportedNameAndTitleWithoutMarkingPersonKnown() throws Exception {
         var prefill = MeetPersonScreen.localPrefill(ACCOUNT, PROXY);
 

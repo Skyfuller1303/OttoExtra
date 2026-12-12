@@ -273,6 +273,18 @@ class LocalRpIdentityStoreTest {
     }
 
     @Test
+    void blankApiStateDoesNotOverwriteKnownApiState() {
+        var store = new LocalRpIdentityStore(false);
+        try {
+            var profile = store.ensureSeen("Player", null, de.ottoextra.rpnames.model.RpNameSource.SEEN_ONLINE);
+            store.importApi("Player", null, "Name", "Titel", "Adlige");
+            store.importApi("Player", null, "Name", "Titel", "  ");
+            store.importApi("Player", null, "Name", "Titel", null);
+            assertEquals("Adlige", profile.apiState);
+        } finally { store.shutdown(); }
+    }
+
+    @Test
     void corruptFileIsPreservedAndRestoredFromRollingPreviousVersion() throws Exception {
         Path dataFile = temporaryDirectory.resolve("known-players.json");
         Path backups = temporaryDirectory.resolve("backups");

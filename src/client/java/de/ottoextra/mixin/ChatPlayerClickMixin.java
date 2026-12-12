@@ -23,15 +23,11 @@ public abstract class ChatPlayerClickMixin {
     private void ottoextra$clickPlayer(Click click, boolean doubled,
                                             CallbackInfoReturnable<Boolean> cir) {
         try {
-            if (click.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT
-                    || (!RpNamesServices.openBookOnClickEnabled() && !RpNamesServices.proactiveMeetEnabled())) {
+            if (click.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT || !RpNamesServices.isActive()) {
                 return;
             }
             MinecraftClient mc = MinecraftClient.getInstance();
             boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0;
-            if (!shift && !RpNamesServices.proactiveMeetEnabled()) {
-                return;
-            }
 
             DrawnTextConsumer.ClickHandler handler = new DrawnTextConsumer.ClickHandler(
                     mc.textRenderer, (int) click.x(), (int) click.y()).insert(true);
@@ -41,8 +37,13 @@ public abstract class ChatPlayerClickMixin {
             if (style == null) {
                 return;
             }
+            // Our own "unknown" span carries the real account: a click meets the person, or opens
+            // the people book entry when the meet dialog is off or the person is known by now.
             String meetAccount = ChatMeetLink.account(style);
-            if (meetAccount != null && RpNamesServices.meetFromChat((ChatScreen) (Object) this, meetAccount)) {
+            if (meetAccount != null) {
+                if (!RpNamesServices.meetFromChat((ChatScreen) (Object) this, meetAccount)) {
+                    RpNamesPeopleBookScreen.openFor(null, meetAccount, null);
+                }
                 cir.setReturnValue(true);
                 return;
             }

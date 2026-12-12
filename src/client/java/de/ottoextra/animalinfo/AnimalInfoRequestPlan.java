@@ -55,13 +55,44 @@ final class AnimalInfoRequestPlan {
         return hideOwnMount && targetIsOwnMount;
     }
 
+    /** Properties of one held stack that decide whether the synthetic click could act on the animal. */
+    record HeldItemTraits(boolean breedingItem, boolean lead, boolean shears, boolean bucket,
+                          boolean nameTag, boolean saddleOrContainer, boolean dye,
+                          boolean equipment, boolean chest, boolean brush) {
+
+        static final HeldItemTraits NONE = new HeldItemTraits(
+                false, false, false, false, false, false, false, false, false, false);
+
+        boolean blocksQuery() {
+            return breedingItem || lead || shears || bucket || nameTag || saddleOrContainer
+                    || dye || equipment || chest || brush;
+        }
+    }
+
     /**
-     * The synthetic click is a real interaction. Breeding food, a lead, shears, a bucket, a name tag, a
-     * saddle or a container item in either hand could change the animal, so no query is sent.
+     * The synthetic click is a real interaction. Breeding or tempt food, a lead, shears, a bucket, a name
+     * tag, a saddle, a container item, dye (collar), any animal armor or equipment, a chest or a brush in
+     * either hand could change the animal, so no query is sent.
      */
-    static boolean heldItemBlocksQuery(boolean breedingItem, boolean lead, boolean shears,
-                                       boolean bucket, boolean nameTag, boolean saddleOrContainer) {
-        return breedingItem || lead || shears || bucket || nameTag || saddleOrContainer;
+    static boolean heldItemBlocksQuery(HeldItemTraits traits) {
+        return traits != null && traits.blocksQuery();
+    }
+
+    /**
+     * A tamed wolf, cat or parrot toggles sitting for its owner on a click, whatever the hand holds
+     * (including an empty hand), so the automatic query must never target an own tameable.
+     */
+    static boolean ownedTameableBlocksQuery(boolean ownedTameable) {
+        return ownedTameable;
+    }
+
+    /**
+     * Vanilla {@code Entity.interact} changes leash state for a bare-hand click on a Leashable: a sneak click
+     * re-attaches every leash the player holds within 16 blocks to the clicked animal, and a click on an animal
+     * leashed to the player detaches it. Neither may be triggered by the automatic query.
+     */
+    static boolean leashStateBlocksQuery(boolean targetLeashed, boolean playerHoldsLeashes) {
+        return targetLeashed || playerHoldsLeashes;
     }
 
     /** A synthetic main-hand click must never use a lead held by the player. */

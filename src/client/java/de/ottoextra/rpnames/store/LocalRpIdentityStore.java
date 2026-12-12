@@ -524,6 +524,8 @@ public final class LocalRpIdentityStore {
         if (accountName == null || accountName.isBlank()) {
             return false;
         }
+        rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
+        title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         LocalRpProfile profile = ensureSeen(accountName, null, RpNameSource.SEEN_ONLINE);
         if (profile.locked || profile.knowledgeState == KnowledgeState.MANUAL_LOCKED) {
             profile.lastSeenAt = System.currentTimeMillis();
@@ -568,7 +570,7 @@ public final class LocalRpIdentityStore {
         if (account == null || account.isBlank() || title == null) {
             return false;
         }
-        String t = title.trim();
+        String t = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         if (t.isEmpty()) {
             return false;
         }
@@ -623,6 +625,8 @@ public final class LocalRpIdentityStore {
      */
     public synchronized boolean importServerGui(String accountName, String uuid, String rpName,
                                                 String title, String state) {
+        rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
+        title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         if (accountName == null || accountName.isBlank()) {
             return false;
         }
@@ -668,6 +672,8 @@ public final class LocalRpIdentityStore {
 
     public synchronized boolean importApi(String accountName, String uuid, String rpName,
                                           String title, String state) {
+        rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
+        title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         LocalRpProfile profile = find(uuid, accountName).orElse(null);
         if (profile == null) {
             return false;
@@ -682,7 +688,8 @@ public final class LocalRpIdentityStore {
             recorded = true;
         }
         String apiState = state == null ? "" : state.trim();
-        if (!apiState.equals(profile.apiState == null ? "" : profile.apiState)) {
+        if (!apiState.isEmpty()
+                && !apiState.equals(profile.apiState == null ? "" : profile.apiState)) {
             profile.apiState = apiState;
             recorded = true;
         }
@@ -694,6 +701,7 @@ public final class LocalRpIdentityStore {
             if (recorded) {
                 profile.lastUpdatedAt = System.currentTimeMillis();
                 saveSoon();
+                de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
             }
             return recorded;
         }
@@ -723,6 +731,7 @@ public final class LocalRpIdentityStore {
         if (changed) {
             profile.lastUpdatedAt = System.currentTimeMillis();
             saveSoon();
+            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
         }
         return changed;
     }
@@ -735,6 +744,8 @@ public final class LocalRpIdentityStore {
      */
     public synchronized boolean updateImportedIdentityIfChanged(
             String accountName, String uuid, String rpName, String title) {
+        rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
+        title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         LocalRpProfile profile = find(uuid, accountName).orElse(null);
         if (profile == null
                 || profile.knowledgeState != KnowledgeState.API_IMPORTED

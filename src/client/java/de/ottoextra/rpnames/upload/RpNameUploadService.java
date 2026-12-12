@@ -146,7 +146,8 @@ public final class RpNameUploadService {
 
         String targetName = clean(targetAccountName);
         String normalizedTargetUuid = normalizeUuid(targetUuid);
-        String normalizedRpName = limitCodePoints(rpName == null ? "" : rpName.trim(),
+        String normalizedRpName = limitCodePoints(
+                de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName == null ? "" : rpName, MAX_RP_NAME_CODE_POINTS),
                 MAX_RP_NAME_CODE_POINTS);
 
         boolean targetsSelf = normalizedActorUuid != null

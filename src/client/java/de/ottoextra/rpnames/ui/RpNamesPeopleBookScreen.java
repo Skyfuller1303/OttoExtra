@@ -1649,6 +1649,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
         }
         g.titles = list;
         titles.save();
+        de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
         statusLine = Text.translatable("ottoextra.rpbook.saved").getString();
     }
 

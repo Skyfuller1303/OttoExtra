@@ -178,7 +178,8 @@ class ListMetaTest {
 
     @Test
     void factionNamesIgnorePlaceholdersAndPreferTheRegionsOwnName() {
-        assertEquals("Haus Falk", ResourceTerritories.cleanFactionName("Haus Falk", "Anderer"));
+        assertEquals("Anderer", ResourceTerritories.cleanFactionName("Haus Falk", "Anderer"));
+        assertEquals("Haus Falk", ResourceTerritories.cleanFactionName("Haus Falk", ""));
         assertEquals("Haus Falk", ResourceTerritories.cleanFactionName("", "Haus Falk"));
         assertEquals("Haus Falk", ResourceTerritories.cleanFactionName("Unbekanntes Gefolge", "Haus Falk"));
         assertEquals("", ResourceTerritories.cleanFactionName("-", "Unknown"));

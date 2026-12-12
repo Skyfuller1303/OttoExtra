@@ -39,6 +39,7 @@ final class ResourceBookScreen extends Screen {
     private static final int LIST_ROW = 26;
     private static final int NEW_ROW = 18;
     private static final int ENTRY_ROW = 26;
+    private static final long NOTICE_MILLIS = 4_000L;
     /** Space between a 16 px symbol and the text beside it. */
     static final int ICON_GAP = 4;
     /** Text column of the list rows on the left page: symbol at x + 8, 16 px, then the gap. */
@@ -70,6 +71,10 @@ final class ResourceBookScreen extends Screen {
     private long deleteUntil;
     private long renewUntil;
     private String notice = "";
+    private String entryDeleteId = "";
+    private long entryDeleteUntil;
+    private String listNotice = "";
+    private long listNoticeUntil;
 
     // widgets (Minecraft types only)
     private ButtonWidget deleteButton;
@@ -476,7 +481,17 @@ final class ResourceBookScreen extends Screen {
         int entry = entryAt(x, y);
         if (entry >= 0) {
             ResourceSnapshot snapshot = entries.get(entryScroll + entry);
-            if (!snapshot.writable()) return true;
+            if (!snapshot.writable()) {
+                if (doubled || click.button() == 1) {
+                    listNotice = Text.translatable("ottoextra.resources.book.entry_readonly").getString();
+                    listNoticeUntil = System.currentTimeMillis() + NOTICE_MILLIS;
+                }
+                return true;
+            }
+            if (click.button() == 0 && hitEntryDelete(snapshot, entry, x, y)) {
+                deleteEntryClicked(snapshot);
+                return true;
+            }
             if (click.button() == 0) {
                 if (doubled) client.setScreen(new ResourceEditScreen(this, module, snapshot.id()));
                 else module.startEntry(snapshot.id());
@@ -486,6 +501,58 @@ final class ResourceBookScreen extends Screen {
             return true;
         }
         return super.mouseClicked(click, doubled);
+    }
+
+    /** Draws the delete control of a row; returns the width it takes from the name. */
+    private int drawEntryDelete(DrawContext context, ResourceSnapshot row, int px, int pw, int cy,
+                                int mouseX, int mouseY) {
+        int width = entryDeleteWidth(row);
+        int end = entryDeleteRight(row, px, pw);
+        boolean armed = entryDeleteArmed(row);
+        boolean over = mouseX >= end - width && mouseX < end && mouseY >= cy - 1 && mouseY < cy + 11;
+        ResourceBook.rect(context, end - width, cy - 1, end, cy + 10,
+                armed || over ? TERRA : PA_D);
+        small(context, entryDeleteLabel(row), end - width + 3, cy + 1, armed || over ? PA_L : INK_M);
+        return width + 4;
+    }
+
+    /** Width of the small delete control of an entry row: a cross, or the confirm text while armed. */
+    private int entryDeleteWidth(ResourceSnapshot row) {
+        return ResourceBook.smallWidth(textRenderer, entryDeleteLabel(row)) + 6;
+    }
+
+    private boolean entryDeleteArmed(ResourceSnapshot row) {
+        return row.id().equals(entryDeleteId) && System.currentTimeMillis() < entryDeleteUntil;
+    }
+
+    private String entryDeleteLabel(ResourceSnapshot row) {
+        return entryDeleteArmed(row) ? Text.translatable("ottoextra.resources.book.entry_delete_sure").getString()
+                : "\u00D7";
+    }
+
+    /** Right edge of the delete control: left of the timer text, or at the row end for POIs. */
+    private int entryDeleteRight(ResourceSnapshot row, int px, int pw) {
+        int right = px + pw - 10;
+        return row.markerOnly() ? right : right - textRenderer.getWidth(ResourceBook.timeText(row)) - 4;
+    }
+
+    private boolean hitEntryDelete(ResourceSnapshot row, int entry, double x, double y) {
+        ResourceBook.Page right = spread.right();
+        int cy = entriesTop() + entry * ENTRY_ROW + 2;
+        int end = entryDeleteRight(row, right.x(), right.w());
+        return x >= end - entryDeleteWidth(row) && x < end && y >= cy - 1 && y < cy + 11;
+    }
+
+    /** First click arms a 3 s window ("Wirklich löschen?"), the second click inside it deletes. */
+    private void deleteEntryClicked(ResourceSnapshot row) {
+        if (entryDeleteArmed(row)) {
+            entryDeleteId = "";
+            entryDeleteUntil = 0L;
+            module.deleteEntry(row.id());
+        } else {
+            entryDeleteId = row.id();
+            entryDeleteUntil = System.currentTimeMillis() + CONFIRM_MILLIS;
+        }
     }
 
     private int symbolX() { return spread.right().x() + 10; }
@@ -743,7 +810,8 @@ final class ResourceBookScreen extends Screen {
             int cy = entriesTop() + index * ENTRY_ROW + 2;
             if (index == hovered) ResourceBook.rect(context, px + 6, cy - 2, px + pw - 6, cy + 23, PA_L);
             if (row.markerOnly()) {
-                drawPoiRow(context, row, px, pw, cy, dimension, playerX, playerZ);
+                drawPoiRow(context, row, px, pw, cy, dimension, playerX, playerZ,
+                        index == hovered, mouseX, mouseY);
                 continue;
             }
             ResourceIcons.draw(context, row.type(), px + 7, cy);
@@ -752,7 +820,9 @@ final class ResourceBookScreen extends Screen {
             int timeW = textRenderer.getWidth(time);
             text(context, time, px + pw - 10 - timeW, cy, ink);
             int textX = px + 7 + 16 + ICON_GAP;
-            text(context, clip(row.name(), px + pw - 10 - timeW - 6 - textX), textX, cy, INK);
+            int reserved = row.writable() && (index == hovered || entryDeleteArmed(row))
+                    ? drawEntryDelete(context, row, px, pw, cy, mouseX, mouseY) : 0;
+            text(context, clip(row.name(), px + pw - 10 - timeW - 6 - textX - reserved), textX, cy, INK);
             String distance = row.dimension().equals(dimension)
                     ? Text.translatable("ottoextra.resources.book.distance",
                             Math.round(Math.sqrt(ResourcesModule.distanceSquared(row, playerX, playerZ)))).getString()
@@ -765,7 +835,10 @@ final class ResourceBookScreen extends Screen {
             ResourceBook.rule(context, px + 10, px + pw - 8, cy + 23, PA_S);
         }
         int more = entries.size() - entryScroll - count;
-        if (more > 0) {
+        if (System.currentTimeMillis() < listNoticeUntil && !listNotice.isEmpty()) {
+            small(context, ResourceBook.clipSmall(textRenderer, listNotice, w), x,
+                    right.y() + right.h() - 12, TERRA);
+        } else if (more > 0) {
             small(context, Text.translatable(more == 1 ? "ottoextra.resources.book.more_one"
                     : "ottoextra.resources.book.more", more), x, right.y() + right.h() - 12, INK_F);
         }
@@ -773,7 +846,8 @@ final class ResourceBookScreen extends Screen {
 
     /** A POI row: its own marker symbol, name, "POI" plus distance; no timer and no bar. */
     private void drawPoiRow(DrawContext context, ResourceSnapshot row, int px, int pw, int cy,
-                            String dimension, double playerX, double playerZ) {
+                            String dimension, double playerX, double playerZ,
+                            boolean hovered, int mouseX, int mouseY) {
         net.minecraft.util.Identifier icon = ResourceIcons.iconFor(row);
         if (icon != null) {
             context.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, icon, px + 7, cy,
@@ -782,7 +856,9 @@ final class ResourceBookScreen extends Screen {
             ResourceIcons.draw(context, row.type(), px + 7, cy);
         }
         int textX = px + 7 + 16 + ICON_GAP;
-        text(context, clip(row.name(), px + pw - 10 - textX), textX, cy, INK);
+        int reserved = row.writable() && (hovered || entryDeleteArmed(row))
+                ? drawEntryDelete(context, row, px, pw, cy, mouseX, mouseY) : 0;
+        text(context, clip(row.name(), px + pw - 10 - textX - reserved), textX, cy, INK);
         String distance = row.dimension().equals(dimension)
                 ? Text.translatable("ottoextra.resources.book.distance",
                         Math.round(Math.sqrt(ResourcesModule.distanceSquared(row, playerX, playerZ)))).getString()

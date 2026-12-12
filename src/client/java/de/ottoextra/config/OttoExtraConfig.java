@@ -920,6 +920,8 @@ public final class OttoExtraConfig {
         public boolean showTitle = true;
         public boolean showRpName = true;
         public boolean showPlayerName = false;
+        /** Show names known only from the public API on nametags (chat/tab list rules still apply). */
+        public boolean showApiNames = false;
         public String toggleKey = "key.keyboard.n";
 
         public float titleScale = 1.0f;

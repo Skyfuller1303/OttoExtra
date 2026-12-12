@@ -43,6 +43,8 @@ public final class ResourceMapOverlay {
                          Consumer<Screen> filterHandler) {
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (!XaeroMapBridge.isWorldmapScreen(screen)) return;
+            // Module switched off (or not on Ottonien): no buttons, icons or click handling.
+            if (!OttoExtraResourcesClient.isFeatureAvailable()) return;
             net.fabricmc.fabric.api.client.screen.v1.Screens.getButtons(screen).add(
                     new ResourceBook.Button(6, Math.max(6, screen.height - 26), 118, 20, buttonText(),
                             ResourceBook.Tone.SLATE, button -> {

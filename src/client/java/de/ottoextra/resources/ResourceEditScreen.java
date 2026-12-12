@@ -109,6 +109,12 @@ final class ResourceEditScreen extends Screen {
             String symbol = record.symbol();
             markerShape = MarkerSymbols.shape(symbol);
             markerColor = MarkerSymbols.color(symbol);
+            // The stored name may be stale or a Lehen name; show the Gefolge landed there now.
+            if (dimension != null && zone != null) {
+                String current = ResourceTerritories.nameAt(dimension, ResourceMapOverlay.centerX(zone),
+                        ResourceMapOverlay.centerZ(zone));
+                if (!current.isBlank()) territory = current;
+            }
             prepared = true;
         }
     }
@@ -306,8 +312,11 @@ final class ResourceEditScreen extends Screen {
         int fy = right.y() + right.h() - 22;
         if (!creating() && !locked) {
             Text text = Text.translatable("ottoextra.resources.edit.delete");
-            deleteButton = addDrawableChild(new ResourceBook.Button(rx, fy, ResourceBook.buttonWidth(textRenderer,
-                    text, 60), text, ResourceBook.Tone.DANGER, b -> delete()));
+            Text sure = Text.translatable("ottoextra.resources.edit.delete_sure");
+            int deleteW = Math.max(ResourceBook.buttonWidth(textRenderer, text, 60),
+                    ResourceBook.buttonWidth(textRenderer, sure, 60));
+            deleteButton = addDrawableChild(new ResourceBook.Button(rx, fy, deleteW, text,
+                    ResourceBook.Tone.DANGER, b -> delete()));
         } else {
             deleteButton = null;
         }
@@ -387,11 +396,20 @@ final class ResourceEditScreen extends Screen {
     private void delete() {
         long now = System.currentTimeMillis();
         if (now < deleteUntil) {
+            deleteUntil = 0L;
             module.deleteEntry(editId);
             close();
         } else {
             deleteUntil = now + CONFIRM_MILLIS;
+            refreshDeleteLabel();
         }
+    }
+
+    /** "Wirklich löschen?" while the confirm window is open, else the plain label. */
+    private void refreshDeleteLabel() {
+        if (deleteButton == null) return;
+        deleteButton.setMessage(Text.translatable(System.currentTimeMillis() < deleteUntil
+                ? "ottoextra.resources.edit.delete_sure" : "ottoextra.resources.edit.delete"));
     }
 
     private void save() {
@@ -518,6 +536,7 @@ final class ResourceEditScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+        refreshDeleteLabel();
         ResourceBook.drawSpread(context, width, height, spread);
         ResourceBook.Page left = spread.left();
         ResourceBook.Page right = spread.right();

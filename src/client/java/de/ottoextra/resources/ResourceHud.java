@@ -117,7 +117,7 @@ final class ResourceHud {
         lastDrawn = null;
         Panel current = panel;
         MinecraftClient client = MinecraftClient.getInstance();
-        if (current == null || !config.hudEnabled || client.options.hudHidden
+        if (current == null || !config.enabled || !config.hudEnabled || client.options.hudHidden
                 || client.debugHudEntryList.isF3Enabled()) return;
         int screenW = context.getScaledWindowWidth();
         int screenH = context.getScaledWindowHeight();

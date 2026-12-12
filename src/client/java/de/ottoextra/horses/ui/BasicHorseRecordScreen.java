@@ -88,6 +88,7 @@ public final class BasicHorseRecordScreen extends Screen {
     private boolean busy;
     private boolean errorStatus;
     private boolean accessRequested;
+    private boolean refreshRequested;
     private long deleteUntil;
     private String status = "";
 
@@ -108,6 +109,9 @@ public final class BasicHorseRecordScreen extends Screen {
         this.entityUuid = entityUuid;
         this.observation = HorseRegistry.observation(entityUuid).orElse(null);
         this.savedNote = AnimalBookStore.current().note(entityUuid);
+        // Records opened from the overview need fresh permissions and farms too.
+        this.refreshRequested = true;
+        HorseRegistry.refreshDatabaseRecords().exceptionally(error -> List.of());
     }
 
     // ---- layout --------------------------------------------------------------------
@@ -122,10 +126,11 @@ public final class BasicHorseRecordScreen extends Screen {
             HorseRegistry.refreshNamingPlayer(client == null || client.player == null
                     ? null : client.player.getUuid()).exceptionally(error -> null);
             HorseRegistry.refresh().exceptionally(error -> List.of());
-            if (HorseRegistry.farms().isEmpty()) {
+            if (HorseRegistry.farms().isEmpty()
+                    && HorseRegistry.farmsState() != HorseRegistry.FarmsState.LOADING) {
                 HorseRegistry.refreshFarms().exceptionally(error -> List.of());
             }
-            if (animal != null) HorseRegistry.refreshDatabaseRecords().exceptionally(error -> List.of());
+            if (!refreshRequested) HorseRegistry.refreshDatabaseRecords().exceptionally(error -> List.of());
         }
         spread = AnimalBook.spread(width, height);
         nameField = null;
@@ -249,11 +254,16 @@ public final class BasicHorseRecordScreen extends Screen {
     }
 
     private boolean canEditName() {
-        return observation != null && HorseRegistry.canEditName(entityUuid, currentLocation());
+        // A stored record is renamed from its own data; only a first naming needs a live observation.
+        return (observation != null || record() != null) && HorseRegistry.canEditName(entityUuid, currentLocation());
     }
 
     private boolean nameReady() {
         return canEditName() && nameField != null && !nameField.getText().trim().isEmpty();
+    }
+
+    private boolean nameChanged() {
+        return nameField != null && !nameField.getText().trim().equals(HorseRegistry.name(entityUuid).orElse(""));
     }
 
     /** Farm changes go with the name save, or straight to the record when it may be edited. */
@@ -392,7 +402,8 @@ public final class BasicHorseRecordScreen extends Screen {
         newFarmSymbol = FarmSymbols.DEFAULT;
         pickScroll = 0;
         view = View.FARM_PICK;
-        if (HorseRegistry.farms().isEmpty()) {
+        if (HorseRegistry.farmsState() != HorseRegistry.FarmsState.LOADING
+                && HorseRegistry.farmsState() != HorseRegistry.FarmsState.LOADED) {
             HorseRegistry.refreshFarms().exceptionally(error -> List.of());
         }
         clearAndInit();
@@ -443,7 +454,7 @@ public final class BasicHorseRecordScreen extends Screen {
     private void save() {
         if (saving) return;
         String note = noteDraft == null ? "" : noteDraft;
-        if (nameReady()) {
+        if (nameReady() && (record() == null || nameChanged())) {
             saveName(note);
         } else if (farmDraft != null && canChangeFarm()) {
             assignFarm(note);
@@ -488,6 +499,9 @@ public final class BasicHorseRecordScreen extends Screen {
                             errorStatus = true;
                             status = cause instanceof HorseRegistry.FarmAssignmentException
                                     ? Text.translatable("ottoextra.horses.farms.partial_save").getString()
+                                            + " " + BasicHorseOverviewScreen.farmError(cause.getCause(), false)
+                                    : cause instanceof HorseRegistry.FarmProblem
+                                    ? BasicHorseOverviewScreen.farmError(cause, false)
                                     : errorMessage(cause);
                             OttoExtra.LOGGER.warn("Tiername {} konnte nicht gespeichert werden: {}",
                                     entityUuid, cause.toString());
@@ -855,8 +869,13 @@ public final class BasicHorseRecordScreen extends Screen {
             AnimalBook.rule(context, x, px + pw - 8, cy + 18, PA_S);
         }
         if (farms.isEmpty()) {
-            small(context, tr(HorseRegistry.farms().isEmpty() ? "ottoextra.horses.farms.empty"
-                    : "ottoextra.horses.overview.loading"), x, pickTop() + PICK_ROW + 4, INK_F);
+            HorseRegistry.FarmsState state = HorseRegistry.farmsState();
+            String key = switch (state) {
+                case LOADING, NOT_LOADED -> "ottoextra.horses.overview.loading";
+                case FAILED -> "ottoextra.horses.farms.failed";
+                case LOADED -> "ottoextra.horses.farms.empty";
+            };
+            small(context, tr(key), x, pickTop() + PICK_ROW + 4, state == HorseRegistry.FarmsState.FAILED ? TERRA : INK_F);
         }
         small(context, tr("ottoextra.horses.book.new_farm_title"), x, newFarmY(), INK_M);
         AnimalBook.SymbolPicker.draw(context, textRenderer, x, pickerY(), newFarmSymbol);

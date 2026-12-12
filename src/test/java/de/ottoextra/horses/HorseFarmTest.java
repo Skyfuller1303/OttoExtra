@@ -178,14 +178,18 @@ class HorseFarmTest {
         assertEquals("Alt", HorseRegistry.databaseRecord(HORSE).orElseThrow().currentFarm());
     }
 
-    @Test void failedRefreshDiscardsEarlierFarmPermissions() {
+    @Test void failedRefreshKeepsEarlierFarmsAndReportsFailure() {
         var reply = new CompletableFuture<List<AnimalBreedingFarm>>();
         initialize((method, args) -> method.equals("createAnimalBreedingFarm")
                 ? CompletableFuture.completedFuture(FARM) : reply);
         HorseRegistry.createFarm("Apfelhof").join();
-        HorseRegistry.refreshFarms();
+        var refresh = HorseRegistry.refreshFarms();
+        assertEquals(List.of(FARM), HorseRegistry.farms());
+        assertEquals(HorseRegistry.FarmsState.LOADING, HorseRegistry.farmsState());
         reply.completeExceptionally(new IllegalStateException("Offline"));
-        assertTrue(HorseRegistry.farms().isEmpty());
+        assertTrue(refresh.isCompletedExceptionally());
+        assertEquals(List.of(FARM), HorseRegistry.farms());
+        assertEquals(HorseRegistry.FarmsState.FAILED, HorseRegistry.farmsState());
     }
 
     private static AnimalBreedingHorse horse(boolean editable) {

@@ -241,7 +241,7 @@ public final class NametagService {
         }
 
         boolean knownForDisplay = profile != null
-                && RpNamesServices.isKnownForNametag(profile);
+                && RpNamesServices.isKnownForNametag(profile, cfg.showApiNames);
 
         /*
          * Proaktives Kennenlernen:

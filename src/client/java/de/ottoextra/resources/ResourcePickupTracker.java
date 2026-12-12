@@ -54,6 +54,14 @@ final class ResourcePickupTracker {
         }
     }
 
+    /** A success seen on the client without a pickup packet; a later actionbar for it is attached, not recorded. */
+    void directSuccess(ResourceStatistics statistics, ResourceActionbarTracker.Target target, long now) {
+        prune(now);
+        var result = statistics.record(new ResourceActionbarTracker.Observation(target, ResourceStatistics.PICKUP_MESSAGE), now);
+        statistics.confirmPickup(result);
+        add(new Pending(target, result, ResourceStatistics.PICKUP_MESSAGE, now, false, true));
+    }
+
     private static boolean matches(ResourceActionbarTracker.Target first, ResourceActionbarTracker.Target second) {
         return first.id().equals(second.id()) && first.dimension().equals(second.dimension())
                 && ResourceActionbarTracker.normalize(first.region()).equals(ResourceActionbarTracker.normalize(second.region()));

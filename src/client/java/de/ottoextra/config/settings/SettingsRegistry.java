@@ -394,7 +394,10 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.nametags.showRpName", "nametags.showRpName",
                         () -> c.nametags.showRpName, v -> c.nametags.showRpName = v),
                 Option.bool("ottoextra.config.nametags.showPlayerName", "nametags.showPlayerName",
-                        () -> c.nametags.showPlayerName, v -> c.nametags.showPlayerName = v));
+                        () -> c.nametags.showPlayerName, v -> c.nametags.showPlayerName = v),
+                Option.bool("ottoextra.config.nametags.showApiNames", "nametags.showApiNames",
+                        () -> c.nametags.showApiNames, v -> c.nametags.showApiNames = v)
+                        .tooltip("ottoextra.opt.nametags.showApiNames.help"));
         var tagsAdv = tab(tags, "ottoextra.set.tab.advanced");
         card(tagsAdv, "ottoextra.set.tags.scale", "ottoextra.set.tags.scale.desc",
                 Option.floatVal("ottoextra.adv.tagTitleScale", "nametags.titleScale",
@@ -545,10 +548,16 @@ public final class SettingsRegistry {
                         "Unbekannt", "???"));
         card(rpnBase, "ottoextra.set.rpn.colors", "ottoextra.set.rpn.colors.desc",
                 Option.color("ottoextra.config.rpnames.playerNameColor", "rpnames.globalPlayerNameColor",
-                        () -> c.rpnames.globalPlayerNameColor, v -> c.rpnames.globalPlayerNameColor = v)
+                        () -> c.rpnames.globalPlayerNameColor, v -> {
+                            c.rpnames.globalPlayerNameColor = v;
+                            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+                        })
                         .tooltip("ottoextra.set.rpn.playerNameColor.tip"),
                 Option.color("ottoextra.config.rpnames.rpNameColor", "rpnames.globalRpNameColor",
-                        () -> c.rpnames.globalRpNameColor, v -> c.rpnames.globalRpNameColor = v)
+                        () -> c.rpnames.globalRpNameColor, v -> {
+                            c.rpnames.globalRpNameColor = v;
+                            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+                        })
                         .tooltip("ottoextra.set.rpn.rpNameColor.tip"),
                 Option.bool("ottoextra.config.rpnames.nobilityColorForAllTitles", "rpnames.nobilityColorForAllTitles",
                         () -> c.rpnames.nobilityColorForAllTitles, v -> {
@@ -653,9 +662,10 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.letter.preview", "letter.previewEnabled",
                         () -> c.letter.previewEnabled, v -> c.letter.previewEnabled = v),
                 Option.string("ottoextra.config.letter.signature", "letter.signature",
-                        () -> c.letter.signature == null ? ""
-                                : c.letter.signature.replace("\n", "\\n"),
-                        v -> c.letter.signature = v.replace("\\n", "\n"))
+                        () -> de.ottoextra.letter.placeholder.SignatureExpander
+                                .toFieldText(c.letter.signature),
+                        v -> c.letter.signature = de.ottoextra.letter.placeholder.SignatureExpander
+                                .fromFieldText(v))
                         .tooltip("ottoextra.set.letter.signature.tip"));
         var letterAdv = tab(letter, "ottoextra.set.tab.advanced");
         card(letterAdv, "ottoextra.set.letter.commands", "ottoextra.set.letter.commands.desc",

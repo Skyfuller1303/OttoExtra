@@ -8,8 +8,12 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.Leashable;
 import net.minecraft.entity.passive.AbstractHorseEntity;
 import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.entity.passive.TameableEntity;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.item.DyeItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
@@ -21,6 +25,7 @@ import net.minecraft.util.Hand;
 import net.minecraft.util.PlayerInput;
 import net.minecraft.util.Util;
 import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.math.Box;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -162,6 +167,11 @@ public final class AnimalInfoService {
         if (AnimalInfoRequestPlan.movementBlocksQuery(
                 input, client.player.isSneaking(), client.player.isSprinting())
                 || AnimalInfoRequestPlan.ridingBlocksQuery(client.player.hasVehicle())) {
+            focusedSince = now;
+            return;
+        }
+        if (leashStateBlocksQuery(client, target)) {
+            // The synthetic sneak click would leash or unleash animals.
             focusedSince = now;
             return;
         }
@@ -320,7 +330,7 @@ public final class AnimalInfoService {
                 client.player.getMainHandStack().isOf(Items.LEAD))) {
             return;
         }
-        if (heldItemBlocksQuery(client, target)) {
+        if (heldItemBlocksQuery(client, target) || leashStateBlocksQuery(client, target)) {
             return;
         }
         UUID targetId = target.getUuid();
@@ -385,24 +395,58 @@ public final class AnimalInfoService {
     }
 
     /**
+     * Vanilla's sneak-click re-attaches every leash the player holds, and any click on a leashed animal
+     * detaches it, so no automatic query is sent while either could happen.
+     */
+    private static boolean leashStateBlocksQuery(MinecraftClient client, AnimalEntity target) {
+        if (client.world == null || client.player == null) {
+            return false;
+        }
+        boolean targetLeashed = target instanceof Leashable leashable && leashable.isLeashed();
+        boolean holdsLeashes = false;
+        if (!targetLeashed) {
+            // Vanilla collects leashables in a 32-block box (16 blocks) around the clicked entity.
+            Box area = target.getBoundingBox().expand(17.0);
+            for (Entity entity : client.world.getOtherEntities(null, area)) {
+                if (entity instanceof Leashable leashable
+                        && leashable.getLeashHolder() == client.player) {
+                    holdsLeashes = true;
+                    break;
+                }
+            }
+        }
+        return AnimalInfoRequestPlan.leashStateBlocksQuery(targetLeashed, holdsLeashes);
+    }
+
+    /**
      * The automatic click is a real interaction on the server. With one of these items in either hand it
      * could do something to the animal, so no query is sent until the player holds something else.
      */
     private static boolean heldItemBlocksQuery(MinecraftClient client, AnimalEntity target) {
+        // An empty hand on an own tamed animal toggles sitting, so check before any stack.
+        if (AnimalInfoRequestPlan.ownedTameableBlocksQuery(
+                target instanceof TameableEntity tameable && tameable.isOwner(client.player))) {
+            return true;
+        }
         for (Hand hand : Hand.values()) {
             ItemStack stack = client.player.getStackInHand(hand);
             if (stack.isEmpty()) {
                 continue;
             }
             if (AnimalInfoRequestPlan.heldItemBlocksQuery(
-                    target.isBreedingItem(stack),
-                    stack.isOf(Items.LEAD),
-                    stack.isOf(Items.SHEARS),
-                    stack.isOf(Items.BUCKET) || stack.isOf(Items.WATER_BUCKET)
-                            || stack.isOf(Items.MILK_BUCKET),
-                    stack.isOf(Items.NAME_TAG),
-                    stack.isOf(Items.SADDLE) || stack.isOf(Items.BOWL)
-                            || stack.isOf(Items.GLASS_BOTTLE))) {
+                    new AnimalInfoRequestPlan.HeldItemTraits(
+                            target.isBreedingItem(stack),
+                            stack.isOf(Items.LEAD),
+                            stack.isOf(Items.SHEARS),
+                            stack.isOf(Items.BUCKET) || stack.isOf(Items.WATER_BUCKET)
+                                    || stack.isOf(Items.MILK_BUCKET),
+                            stack.isOf(Items.NAME_TAG),
+                            stack.isOf(Items.SADDLE) || stack.isOf(Items.BOWL)
+                                    || stack.isOf(Items.GLASS_BOTTLE),
+                            stack.getItem() instanceof DyeItem,
+                            stack.contains(DataComponentTypes.EQUIPPABLE),
+                            stack.isOf(Items.CHEST),
+                            stack.isOf(Items.BRUSH)))) {
                 return true;
             }
         }

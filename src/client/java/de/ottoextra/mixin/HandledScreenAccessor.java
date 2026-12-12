@@ -10,4 +10,13 @@ public interface HandledScreenAccessor {
 
     @Accessor("focusedSlot")
     Slot ottoextra$focusedSlot();
+
+    @Accessor("x")
+    int ottoextra$x();
+
+    @Accessor("y")
+    int ottoextra$y();
+
+    @Accessor("backgroundWidth")
+    int ottoextra$backgroundWidth();
 }

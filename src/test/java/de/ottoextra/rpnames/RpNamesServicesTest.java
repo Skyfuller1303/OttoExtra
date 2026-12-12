@@ -12,13 +12,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RpNamesServicesTest {
 
     @Test
-    void nametagKnownnessIgnoresMeetOptionButExcludesApiOnlyProfiles() {
+    void nametagKnownnessExcludesApiOnlyProfilesUnlessEnabled() {
         LocalRpProfile api = new LocalRpProfile();
         api.accountName = "Api";
         api.rpName = "Api Name";
         api.knowledgeState = KnowledgeState.API_IMPORTED;
         api.source = RpNameSource.API_IMPORTED;
         org.junit.jupiter.api.Assertions.assertFalse(RpNamesServices.isKnownForNametag(api));
+        org.junit.jupiter.api.Assertions.assertFalse(RpNamesServices.isKnownForNametag(api, false));
+        assertTrue(RpNamesServices.isKnownForNametag(api, true));
 
         LocalRpProfile met = new LocalRpProfile();
         met.accountName = "Met";
@@ -26,11 +28,13 @@ class RpNamesServicesTest {
         met.knowledgeState = KnowledgeState.KNOWN;
         met.source = RpNameSource.SERVER_GUI;
         assertTrue(RpNamesServices.isKnownForNametag(met));
+        assertTrue(RpNamesServices.isKnownForNametag(met, false));
 
         LocalRpProfile unnamed = new LocalRpProfile();
         unnamed.accountName = "Seen";
         org.junit.jupiter.api.Assertions.assertFalse(RpNamesServices.isKnownForNametag(unnamed));
         org.junit.jupiter.api.Assertions.assertFalse(RpNamesServices.isKnownForNametag(null));
+        org.junit.jupiter.api.Assertions.assertFalse(RpNamesServices.isKnownForNametag(unnamed, true));
     }
 
     @Test

@@ -44,12 +44,17 @@ class ServerProfileHeadClickTest {
     }
 
     @Test
-    void screenTitleMustEqualRpName() {
-        var head = new ServerProfileHeadClick.HeadName("Großschmied", "Johann Nordligkatt");
-        assertTrue(ServerProfileHeadClick.matchesScreenTitle(head, Text.literal("Johann Nordligkatt")));
-        assertFalse(ServerProfileHeadClick.matchesScreenTitle(head, Text.literal("Shop")));
-        assertFalse(ServerProfileHeadClick.matchesScreenTitle(head, Text.empty()));
-        assertFalse(ServerProfileHeadClick.matchesScreenTitle(head, null));
+    void headMustShowTheInspectedPlayer() {
+        java.util.UUID ada = java.util.UUID.fromString("00000000-0000-0000-0000-00000000000a");
+        java.util.UUID bob = java.util.UUID.fromString("00000000-0000-0000-0000-00000000000b");
+        assertTrue(ServerProfileHeadClick.matchesInspection(ada, "Ada", ada, "Ada"));
+        assertFalse(ServerProfileHeadClick.matchesInspection(ada, "Ada", bob, "Ada"));
+        assertFalse(ServerProfileHeadClick.matchesInspection(null, null, bob, "Bob"));
+        // Without an id on the head, the account name decides.
+        assertTrue(ServerProfileHeadClick.matchesInspection(ada, "Ada", null, "ada"));
+        assertTrue(ServerProfileHeadClick.matchesInspection(ada, "Ada", net.minecraft.util.Util.NIL_UUID, "Ada"));
+        assertFalse(ServerProfileHeadClick.matchesInspection(ada, "Ada", null, "Bob"));
+        assertFalse(ServerProfileHeadClick.matchesInspection(ada, "Ada", null, ""));
     }
 
     @Test

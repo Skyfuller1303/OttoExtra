@@ -380,10 +380,8 @@ public final class ChatNameRewriter {
                     : de.ottoextra.rpnames.RpNamesServices.rpNameColor(
                             si.profile().colors.chatNameColor, si.profile().title);
             MutableText unknownName = colored(unknown, color);
-            if (de.ottoextra.rpnames.RpNamesServices.proactiveMeetEnabled()) {
-                unknownName.setStyle(ChatMeetLink.decorate(unknownName.getStyle(),
-                        si.profile().accountName, unknown));
-            }
+            unknownName.setStyle(ChatMeetLink.decorate(unknownName.getStyle(),
+                    si.profile().accountName, unknown));
             out.append(unknownName);
         } else {
             out.append(displayName(si.profile(), Style.EMPTY, renderOurTitle));

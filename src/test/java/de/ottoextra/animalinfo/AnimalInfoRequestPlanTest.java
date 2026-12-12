@@ -88,6 +88,14 @@ class AnimalInfoRequestPlanTest {
     }
 
     @Test
+    void leashStateBlocksQueryWhenTargetLeashedOrPlayerHoldsLeashes() {
+        assertTrue(AnimalInfoRequestPlan.leashStateBlocksQuery(true, false));
+        assertTrue(AnimalInfoRequestPlan.leashStateBlocksQuery(false, true));
+        assertTrue(AnimalInfoRequestPlan.leashStateBlocksQuery(true, true));
+        assertFalse(AnimalInfoRequestPlan.leashStateBlocksQuery(false, false));
+    }
+
+    @Test
     void everyHorseStartsWithAssertedSneakEvenWhenClientMissesLeashState() {
         assertEquals(AnimalInfoRequestPlan.Attempt.FALLBACK,
                 AnimalInfoRequestPlan.attemptForTarget(
@@ -136,13 +144,38 @@ class AnimalInfoRequestPlanTest {
 
     @Test
     void anyItemThatCouldChangeTheAnimalBlocksQueries() {
-        assertFalse(AnimalInfoRequestPlan.heldItemBlocksQuery(false, false, false, false, false, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(true, false, false, false, false, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(false, true, false, false, false, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(false, false, true, false, false, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(false, false, false, true, false, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(false, false, false, false, true, false));
-        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(false, false, false, false, false, true));
+        var none = AnimalInfoRequestPlan.HeldItemTraits.NONE;
+        assertFalse(AnimalInfoRequestPlan.heldItemBlocksQuery(none));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(true, false, false, false, false, false, false, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, true, false, false, false, false, false, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, true, false, false, false, false, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, true, false, false, false, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, true, false, false, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, false, true, false, false, false, false)));
+    }
+
+    @Test
+    void dyeEquipmentChestAndBrushBlockQueries() {
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, false, false, true, false, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, false, false, false, true, false, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, false, false, false, false, true, false)));
+        assertTrue(AnimalInfoRequestPlan.heldItemBlocksQuery(
+                new AnimalInfoRequestPlan.HeldItemTraits(false, false, false, false, false, false, false, false, false, true)));
+    }
+
+    @Test
+    void ownedTameableBlocksQueriesEvenWithEmptyHand() {
+        assertTrue(AnimalInfoRequestPlan.ownedTameableBlocksQuery(true));
+        assertFalse(AnimalInfoRequestPlan.ownedTameableBlocksQuery(false));
     }
 
     @Test

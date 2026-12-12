@@ -254,4 +254,23 @@ class ResourcesModuleTest {
         return new ResourceSnapshot(id, id, type, "Lehen", dimension, zone, status,
                 100, "", "", -1, 0);
     }
+
+    @Test
+    void statisticsRegionNeverFallsBackToLehenName() {
+        assertEquals("Haus Falk", ResourcesModule.statisticsRegion("Haus Falk", "Andere", "Dritte"));
+        assertEquals("Andere", ResourcesModule.statisticsRegion("", "Andere", "Dritte"));
+        assertEquals("Dritte", ResourcesModule.statisticsRegion(null, " ", "Dritte"));
+        assertEquals("", ResourcesModule.statisticsRegion(null, null, null));
+    }
+
+    @Test
+    void recognizesBeeBlocksAndBottleHarvest() {
+        assertTrue(ResourcesModule.isBeeBlock("minecraft:bee_nest"));
+        assertTrue(ResourcesModule.isBeeBlock("minecraft:beehive"));
+        assertFalse(ResourcesModule.isBeeBlock("minecraft:barrel"));
+        assertTrue(ResourcesModule.bottleHarvest("minecraft:bee_nest", 5, "minecraft:glass_bottle"));
+        assertTrue(ResourcesModule.bottleHarvest("minecraft:beehive", 5, "minecraft:glass_bottle"));
+        assertFalse(ResourcesModule.bottleHarvest("minecraft:beehive", 4, "minecraft:glass_bottle"));
+        assertFalse(ResourcesModule.bottleHarvest("minecraft:beehive", 5, "minecraft:shears"));
+    }
 }

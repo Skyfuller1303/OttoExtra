@@ -8,6 +8,7 @@ import de.ottoextra.rpnames.chat.HoverIdentityParser;
 import de.ottoextra.rpnames.chat.OttoChatChannel;
 import de.ottoextra.rpnames.model.KnowledgeState;
 import de.ottoextra.rpnames.model.LocalRpProfile;
+import de.ottoextra.rpnames.model.RpIdentityText;
 import de.ottoextra.rpnames.model.RpNameSource;
 import de.ottoextra.rpnames.store.LocalRpIdentityStore;
 import de.ottoextra.rpnames.title.TitleRegistry;
@@ -297,20 +298,26 @@ public final class RpNamesServices {
     }
 
     /**
-     * Whether a nametag may show the profile's RP identity. Unlike {@link #isKnownForDisplay},
-     * this does not depend on the proactive meet option: forgotten players and players known only
-     * from the public API stay unknown on nametags until the user meets them (server player GUI
-     * import, manual entry or chat learning).
+     * Whether a nametag may show the profile's RP identity. A nametag never shows more than chat
+     * and tab list ({@link #isKnownForDisplay}); in addition, players known only from the public
+     * API stay unknown on nametags unless {@code showApiNames} is enabled. Meeting a player
+     * (server player GUI import, manual entry or chat learning) replaces the API state, so the
+     * name then shows everywhere.
      */
-    public static boolean isKnownForNametag(LocalRpProfile profile) {
-        if (profile == null || !profile.hasRpName()) {
+    public static boolean isKnownForNametag(LocalRpProfile profile, boolean showApiNames) {
+        if (!isKnownForDisplay(profile)) {
             return false;
         }
         if (isLocalPlayer(profile)) {
             return true;
         }
-        return profile.knowledgeState != KnowledgeState.API_IMPORTED
-                && profile.source != RpNameSource.API_IMPORTED;
+        boolean apiOnly = profile.knowledgeState == KnowledgeState.API_IMPORTED
+                || profile.source == RpNameSource.API_IMPORTED;
+        return !apiOnly || showApiNames;
+    }
+
+    public static boolean isKnownForNametag(LocalRpProfile profile) {
+        return isKnownForNametag(profile, false);
     }
 
     public static java.util.Optional<String> knownRpNameForDisplay(String accountName) {
@@ -796,7 +803,7 @@ public final class RpNamesServices {
         var client =
                 net.minecraft.client.MinecraftClient.getInstance();
 
-        if (client.getNetworkHandler() == null) {
+        if (client == null || client.getNetworkHandler() == null) {
             return null;
         }
 
@@ -948,6 +955,18 @@ public final class RpNamesServices {
             java.util.List<HoverIdentityParser.ParsedIdentity> identities,
             String plain
     ) {
+        return speakerIdentity(identities, plain, true);
+    }
+
+    /**
+     * @param fallbackToFirst Anzeige darf bei mehreren Treffern ohne Zonenbezug auf den
+     *                        ersten Hover zurueckfallen; Lernen und Upload nie.
+     */
+    private static HoverIdentityParser.ParsedIdentity speakerIdentity(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            String plain,
+            boolean fallbackToFirst
+    ) {
         if (identities == null || identities.isEmpty()) {
             return null;
         }
@@ -995,7 +1014,7 @@ public final class RpNamesServices {
             }
         }
 
-        return identities.get(0);
+        return fallbackToFirst ? identities.get(0) : null;
     }
 
     private static boolean isApiUploadChannel(
@@ -1134,6 +1153,15 @@ public final class RpNamesServices {
     }
 
     private static VisibleChatSpeaker speakerFromVisibleChat(String plain) {
+        return speakerFromVisibleChat(plain, null);
+    }
+
+    /**
+     * @param componentAccount Account aus der Kopf-Komponente der Nachricht;
+     *                         hat Vorrang vor dem Klartext-Token "[Name head]".
+     */
+    private static VisibleChatSpeaker speakerFromVisibleChat(String plain,
+                                                             String componentAccount) {
         if (plain == null || store == null) {
             return null;
         }
@@ -1148,7 +1176,9 @@ public final class RpNamesServices {
             return null;
         }
 
-        String account = accountFromHeadToken(zone);
+        String account = componentAccount != null && !componentAccount.isBlank()
+                ? componentAccount
+                : accountFromHeadToken(zone);
         LocalRpProfile profile = account == null
                 ? findProfileByAnyName(visible)
                 : store.findByName(account).orElse(null);
@@ -1161,7 +1191,8 @@ public final class RpNamesServices {
             return null;
         }
 
-        String rpName = rpNameFromVisibleSpeaker(visible, account, profile);
+        String rpName = RpIdentityText.sanitizeOrNull(
+                rpNameFromVisibleSpeaker(visible, account, profile));
         if (rpName == null || rpName.isBlank()) {
             return null;
         }
@@ -1232,6 +1263,103 @@ public final class RpNamesServices {
         return rewriter.rewrite(message, config, forcedAccount);
     }
 
+    /**
+     * Verwirft Hover-Identitäten aus RP-Sprechkanälen, deren Account nicht zur
+     * Kopf-Komponente des Sprechers passt. Schützt vor Hovertexten wie
+     * "Spielerprofil", deren letztes Wort sonst als Account gelesen würde.
+     */
+    static java.util.List<HoverIdentityParser.ParsedIdentity> trustedIdentities(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            OttoChatChannel channel,
+            String componentSpeakerAccount) {
+        if (identities == null || identities.isEmpty()
+                || channel == null || !channel.isRpSpeak()
+                || componentSpeakerAccount == null || componentSpeakerAccount.isBlank()) {
+            return identities;
+        }
+        java.util.List<HoverIdentityParser.ParsedIdentity> out =
+                new java.util.ArrayList<>(identities.size());
+        for (HoverIdentityParser.ParsedIdentity identity : identities) {
+            if (identity.accountName() != null
+                    && identity.accountName().equalsIgnoreCase(componentSpeakerAccount)) {
+                out.add(identity);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Wahr, wenn sich der Sprecherbereich nicht eindeutig vom Nachrichtentext trennen
+     * laesst: Doppelpunkt ohne folgendes Leerzeichen vor dem Trenner, "::" am Trenner,
+     * ungeschlossene oder ueberzaehlige Klammern im Bereich, oder gar kein Trenner.
+     * Nur Anzeige darf dann weiterlaufen; Lernen und Upload werden uebersprungen.
+     */
+    static boolean speakerZoneAmbiguous(String plain) {
+        if (plain == null) {
+            return true;
+        }
+        int bracket = plain.indexOf(']');
+        if (bracket < 0) {
+            return true;
+        }
+        int separator = chatSeparatorColon(plain, bracket + 1);
+        if (separator <= bracket) {
+            return true;
+        }
+        int depth = 0;
+        for (int i = bracket + 1; i < separator; i++) {
+            char character = plain.charAt(i);
+            if (character == '[') {
+                depth++;
+            } else if (character == ']') {
+                if (depth == 0) {
+                    return true;
+                }
+                depth--;
+            } else if (character == ':' && depth == 0) {
+                return true;
+            }
+        }
+        return depth != 0
+                || (separator + 1 < plain.length() && plain.charAt(separator + 1) == ':');
+    }
+
+    /**
+     * Hover-Identitaeten, die gelernt oder hochgeladen werden duerfen: nur die mit dem
+     * Account der strukturierten Kopf-Komponente. Ohne diesen Account bleibt die Liste leer.
+     * Namen und Titel werden dabei bereinigt.
+     */
+    static java.util.List<HoverIdentityParser.ParsedIdentity> learnableIdentities(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            String structuredAccount) {
+        if (identities == null || identities.isEmpty()
+                || structuredAccount == null || structuredAccount.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<HoverIdentityParser.ParsedIdentity> out = new java.util.ArrayList<>(2);
+        for (HoverIdentityParser.ParsedIdentity identity : identities) {
+            if (identity.accountName() == null
+                    || !identity.accountName().equalsIgnoreCase(structuredAccount)) {
+                continue;
+            }
+            out.add(new HoverIdentityParser.ParsedIdentity(
+                    identity.accountName(),
+                    RpIdentityText.sanitizeOrNull(identity.rpName()),
+                    RpIdentityText.sanitizeOrNull(identity.title()),
+                    identity.titleGroup()));
+        }
+        return out;
+    }
+
+    /** Test-Naht fuer den Upload; Standard ist der echte Upload-Dienst. */
+    @FunctionalInterface
+    interface ObservedUploader {
+        void upload(String account, String uuid, String rpName);
+    }
+
+    private static volatile ObservedUploader observedUploader =
+            de.ottoextra.rpnames.upload.RpNameUploadService::uploadObservedIdentity;
+
     public static Text processChatMessage(Text message) {
         de.ottoextra.rpnames.chat.HoverDebug.dump(message);
 
@@ -1264,10 +1392,26 @@ public final class RpNamesServices {
             String componentSpeakerAccount =
                     ChatSpeakerClassifier.speakerComponentAccount(message);
 
+            /*
+             * Lernen und Upload nur mit dem Account aus der strukturierten Kopf-Komponente
+             * und nur bei eindeutigem Sprecherbereich. Klartext-Token, Namenssuche im Store
+             * und Hover mit fremdem Account bleiben der Anzeige vorbehalten.
+             */
+            String learnAccount = componentSpeakerAccount != null
+                    && !componentSpeakerAccount.isBlank()
+                    && !speakerZoneAmbiguous(plain)
+                    ? componentSpeakerAccount
+                    : null;
+            java.util.List<HoverIdentityParser.ParsedIdentity> learnIdentities =
+                    learnableIdentities(identities, learnAccount);
+
+            identities = trustedIdentities(
+                    identities, channel, componentSpeakerAccount);
+
             boolean markedMeetSpeaker = false;
 
             for (HoverIdentityParser.ParsedIdentity identity
-                    : identities) {
+                    : learnIdentities) {
 
                 store.updateImportedIdentityIfChanged(
                         identity.accountName(),
@@ -1286,7 +1430,20 @@ public final class RpNamesServices {
                     );
                 }
 
-                if (meet) {
+                store.updateTitleIfChanged(
+                        identity.accountName(),
+                        null,
+                        identity.title()
+                );
+            }
+
+            /*
+             * Kennenlernen (gesehen, Vorschlag, im RP-Chat gehoert) schreibt keinen
+             * RP-Namen fest und laeuft deshalb weiter ueber alle vertrauenswuerdigen
+             * Hover, auch ohne strukturierte Kopf-Komponente.
+             */
+            if (meet) {
+                for (HoverIdentityParser.ParsedIdentity identity : identities) {
                     store.ensureSeen(
                             identity.accountName(),
                             null,
@@ -1307,12 +1464,6 @@ public final class RpNamesServices {
                         markedMeetSpeaker = true;
                     }
                 }
-
-                store.updateTitleIfChanged(
-                        identity.accountName(),
-                        null,
-                        identity.title()
-                );
             }
 
             if (meet
@@ -1327,70 +1478,81 @@ public final class RpNamesServices {
 
             HoverIdentityParser.ParsedIdentity speakerIdentity =
                     speakerIdentity(identities, plain);
+            HoverIdentityParser.ParsedIdentity learnSpeaker =
+                    speakerIdentity(learnIdentities, plain, false);
 
             String forcedSpeakerAccount = componentSpeakerAccount;
             if (forcedSpeakerAccount == null && speakerIdentity != null) {
                 forcedSpeakerAccount = speakerIdentity.accountName();
             }
 
-            /*
-             * RP-Namen aus allen echten Spieler-Chats außer OOC und
-             * Offtopic an die API übertragen. Systemmeldungen und
-             * unbekannte Chatformate sind ausgeschlossen.
-             */
-            if (isApiUploadChannel(channel)) {
+            boolean learnOrUpload = learn || isApiUploadChannel(channel);
 
-                if (speakerIdentity != null
-                        && speakerIdentity.rpName() != null
-                        && !speakerIdentity.rpName().isBlank()) {
+            /*
+             * Ohne verwertbaren Hover den Sprecher aus der Kopf-Komponente und dem
+             * sichtbaren Sprecherbereich ableiten. Gelernt wird nur in RP-Kanaelen;
+             * der Upload bleibt unten auf Upload-Kanaele begrenzt.
+             */
+            VisibleChatSpeaker visibleSpeaker = learnSpeaker == null
+                    && learnAccount != null && learnOrUpload
+                    ? speakerFromVisibleChat(plain, learnAccount)
+                    : null;
+
+            if (forcedSpeakerAccount == null && learnOrUpload) {
+                // Reine Anzeige: Klartext-Token und Profilsuche duerfen den Sprecher nur faerben.
+                VisibleChatSpeaker displayOnly = speakerFromVisibleChat(plain, null);
+                if (displayOnly != null) {
+                    forcedSpeakerAccount = displayOnly.accountName();
+                }
+            }
+
+            if (learn && visibleSpeaker != null) {
+                store.learnIdentity(
+                        visibleSpeaker.accountName(),
+                        visibleSpeaker.rpName(),
+                        null,
+                        null,
+                        RpNameSource.LEARNED_FROM_CHAT
+                );
+            }
+
+            /*
+             * RP-Namen aus echten Spieler-Chats ausser OOC und Offtopic an die
+             * API uebertragen, aber nur fuer den strukturierten Sprecher-Account.
+             */
+            if (isApiUploadChannel(channel) && learnAccount != null) {
+
+                if (learnSpeaker != null
+                        && learnSpeaker.rpName() != null
+                        && !learnSpeaker.rpName().isBlank()) {
 
                     String targetUuid = onlineUuidForAccount(
-                            speakerIdentity.accountName());
+                            learnSpeaker.accountName());
 
                     if (targetUuid == null) {
                         targetUuid = store.findByName(
-                                        speakerIdentity.accountName())
+                                        learnSpeaker.accountName())
                                 .map(profile -> profile.uuid)
                                 .orElse(null);
                     }
 
-                    de.ottoextra.rpnames.upload.RpNameUploadService
-                            .uploadObservedIdentity(
-                                    speakerIdentity.accountName(),
-                                    targetUuid,
-                                    speakerIdentity.rpName()
-                            );
+                    observedUploader.upload(
+                            learnSpeaker.accountName(),
+                            targetUuid,
+                            learnSpeaker.rpName());
 
-                } else {
+                } else if (visibleSpeaker != null) {
+                    store.updateImportedIdentityIfChanged(
+                            visibleSpeaker.accountName(),
+                            visibleSpeaker.uuid(),
+                            visibleSpeaker.rpName(),
+                            serverTitleFor(visibleSpeaker.accountName())
+                    );
 
-                    /*
-                     * Fallback für Servernachrichten ohne verwertbaren Hover:
-                     * Der Account wird aus "[MinecraftName head]" und der
-                     * RP-Name aus dem sichtbaren Sprecherbereich gewonnen.
-                     * Das funktioniert für den eigenen und für fremde Spieler.
-                     */
-                    VisibleChatSpeaker visibleSpeaker =
-                            speakerFromVisibleChat(plain);
-
-                    if (visibleSpeaker != null) {
-                        if (forcedSpeakerAccount == null) {
-                            forcedSpeakerAccount = visibleSpeaker.accountName();
-                        }
-
-                        store.updateImportedIdentityIfChanged(
-                                visibleSpeaker.accountName(),
-                                visibleSpeaker.uuid(),
-                                visibleSpeaker.rpName(),
-                                serverTitleFor(visibleSpeaker.accountName())
-                        );
-
-                        de.ottoextra.rpnames.upload.RpNameUploadService
-                                .uploadObservedIdentity(
-                                        visibleSpeaker.accountName(),
-                                        visibleSpeaker.uuid(),
-                                        visibleSpeaker.rpName()
-                                );
-                    }
+                    observedUploader.upload(
+                            visibleSpeaker.accountName(),
+                            visibleSpeaker.uuid(),
+                            visibleSpeaker.rpName());
                 }
             }
 

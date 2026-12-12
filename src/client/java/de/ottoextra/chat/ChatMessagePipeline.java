@@ -14,6 +14,12 @@ public final class ChatMessagePipeline {
 
     private static final Deque<PendingMessage> PENDING = new ArrayDeque<>();
     private static final ThreadLocal<PreparedMessage> PREPARED = new ThreadLocal<>();
+    /**
+     * Ergebnis der Vorbereitung aus {@link #deferIncoming}, wenn die Zeile nicht
+     * zurueckgehalten wird. {@link #formatIncoming} verwendet es erneut, damit
+     * eine Zeile nur einmal lernt.
+     */
+    private static final ThreadLocal<ReadyMessage> READY = new ThreadLocal<>();
 
     private ChatMessagePipeline() {
     }
@@ -25,6 +31,11 @@ public final class ChatMessagePipeline {
         if (prepared != null && prepared.original() == original) {
             PREPARED.remove();
             return prepared.displayed();
+        }
+        ReadyMessage ready = READY.get();
+        READY.remove();
+        if (ready != null && ready.original() == original) {
+            return process(original, ready.parts(), true);
         }
         return format(original, signature, indicator, true);
     }
@@ -39,7 +50,10 @@ public final class ChatMessagePipeline {
                                @Nullable MessageSignatureData signature,
                                @Nullable MessageIndicator indicator,
                                boolean incoming) {
-        ChatMessageContextParts parts = prepare(original, signature, indicator, incoming);
+        return process(original, prepare(original, signature, indicator, incoming), incoming);
+    }
+
+    private static Text process(Text original, ChatMessageContextParts parts, boolean incoming) {
         return de.ottoextra.addon.OttoExtraAddons.processChatMessage(
                 new de.ottoextra.addon.ChatMessageContext(
                         original, parts.displayed(), parts.speakerKind(), incoming));
@@ -54,6 +68,7 @@ public final class ChatMessagePipeline {
                                         @Nullable MessageIndicator indicator,
                                         Runnable replay) {
         if (isReplay(original)) return false;
+        READY.remove();
 
         ChatMessageContextParts parts = prepare(original, signature, indicator, true);
         de.ottoextra.addon.ChatMessageContext context =
@@ -61,6 +76,7 @@ public final class ChatMessagePipeline {
                         original, parts.displayed(), parts.speakerKind(), true);
         if (!de.ottoextra.addon.OttoExtraAddons.delaysIncomingChat(context)
                 && PENDING.isEmpty()) {
+            READY.set(new ReadyMessage(original, parts));
             return false;
         }
 
@@ -142,6 +158,8 @@ public final class ChatMessagePipeline {
 
     private record ChatMessageContextParts(
             Text displayed, ChatSpeakerClassifier.SpeakerKind speakerKind) { }
+
+    private record ReadyMessage(Text original, ChatMessageContextParts parts) { }
 
     private record PreparedMessage(Text original, Text displayed) { }
 

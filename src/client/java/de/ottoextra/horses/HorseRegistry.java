@@ -43,6 +43,9 @@ public final class HorseRegistry {
             new ConcurrentHashMap<>();
     private static volatile List<AnimalBreedingFarm> farms = List.of();
     private static long farmsRequest;
+    private static boolean farmsLoading;
+    private static boolean farmsLoaded;
+    private static boolean farmsFailed;
     private static final ScheduledExecutorService IDENTITY_IO = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "OttoExtra-AnimalCache");
         thread.setDaemon(true);
@@ -56,6 +59,8 @@ public final class HorseRegistry {
     private static volatile boolean basicSurfaceActive;
     static final long DATABASE_RETRY_MS = 5_000;
     private static boolean databaseLoaded;
+    /** True once any record load of this connection succeeded; stays true while a refresh runs. */
+    private static boolean databaseKnown;
     private static boolean namesLoaded;
     private static boolean databaseLoading;
     private static long databaseRetryAt;
@@ -153,7 +158,7 @@ public final class HorseRegistry {
     /** Existing names require record permission; initial naming also requires the animal's own-Lehen location. */
     public static synchronized boolean canEditName(UUID entityUuid, AnimalBreedingHorseLocation location) {
         if (entityUuid == null || !onOttonien.getAsBoolean()
-                || !databaseLoaded || databaseLoading) return false;
+                || !databaseKnown) return false;
         AnimalBreedingHorse record = DATABASE_RECORDS.get(entityUuid);
         if (record != null) return record.canEdit() || record.canManage();
         return namesLoaded && name(entityUuid).isEmpty() && canInitiallyNameAt(location);
@@ -225,8 +230,7 @@ public final class HorseRegistry {
         long request = ++databaseRequest;
         databaseLoading = true;
         databaseLoaded = false;
-        // Fail closed: never keep records from an older permission snapshot visible.
-        DATABASE_RECORDS.clear();
+        // The previous records stay visible until the new snapshot arrived; a failed refresh keeps them.
         CompletableFuture<List<AnimalBreedingHorse>> result;
         try {
             result = current.animalBreedingRole().thenCompose(role -> {
@@ -246,7 +250,10 @@ public final class HorseRegistry {
                 databaseLoading = false;
                 databaseLoaded = error == null;
                 databaseRetryAt = error == null ? 0 : clock.getAsLong() + DATABASE_RETRY_MS;
-                if (error == null) replaceDatabaseRecords(remote, generation);
+                if (error == null) {
+                    replaceDatabaseRecords(remote, generation);
+                    databaseKnown = true;
+                }
             }
         }).thenApply(ignored -> databaseRecords());
     }
@@ -348,7 +355,6 @@ public final class HorseRegistry {
         }
         long generation = connectionGeneration;
         long request = ++namesRequest;
-        namesLoaded = false;
         return current.animalBreedingHorseNames().thenApply(remote -> {
             synchronized (HorseRegistry.class) {
                 if (generation != connectionGeneration || request != namesRequest || !onOttonien.getAsBoolean()) {
@@ -388,13 +394,20 @@ public final class HorseRegistry {
         AnimalInfoObservation observation = entityUuid == null
                 ? null : OBSERVATIONS.get(entityUuid);
         String cleanName = registryName == null ? "" : registryName.trim();
-        if (current == null || !onOttonien.getAsBoolean() || observation == null || cleanName.isBlank()) {
+        AnimalBreedingHorse record = entityUuid == null ? null : DATABASE_RECORDS.get(entityUuid);
+        if (current == null || !onOttonien.getAsBoolean() || cleanName.isBlank()
+                || observation == null && record == null) {
             return CompletableFuture.failedFuture(new IllegalStateException(
                     "Tier, Name oder aktuelle Tierbeobachtung fehlt"));
         }
-        AnimalBreedingHorse draft = buildHorse(
-                entityUuid, cleanName, observation, coatColor, marking,
-                System.currentTimeMillis());
+        if (observation == null && !(record.canEdit() || record.canManage())) {
+            return CompletableFuture.failedFuture(new FarmProblem(FarmProblem.Reason.NO_ANIMAL_RIGHT));
+        }
+        // Without a live observation the stored record supplies every field; the name endpoint
+        // only changes the registry name and keeps farm, origin and breeding data.
+        AnimalBreedingHorse draft = observation != null
+                ? buildHorse(entityUuid, cleanName, observation, coatColor, marking, System.currentTimeMillis())
+                : renamed(record, cleanName, coatColor, marking);
         long generation = connectionGeneration;
         return current.putAnimalBreedingHorseName(draft, location).thenApply(stored -> {
             synchronized (HorseRegistry.class) {
@@ -416,6 +429,49 @@ public final class HorseRegistry {
         });
     }
 
+    static AnimalBreedingHorse renamed(AnimalBreedingHorse record, String registryName,
+                                       String coatColor, String marking) {
+        return new AnimalBreedingHorse(record.entityUuid(), registryName, record.origin(), record.currentFarm(),
+                record.animalType(), record.gender(),
+                coatColor == null || coatColor.isBlank() ? record.coatColor() : coatColor,
+                marking == null || marking.isBlank() ? record.marking() : marking,
+                record.life(), record.jumpHeight(), record.speed(), record.mast(), record.breedingReady(),
+                record.observedAtEpochMillis(), Math.max(1L, Math.addExact(record.updatedAtEpochMillis(), 1)),
+                record.revision(), record.ownerUuid(), record.ownerName(), record.canEdit(), record.canManage(),
+                record.updatedByUuid(), record.serverUpdatedAt());
+    }
+
+    /** Concrete, user-presentable reason why a farm or name write was refused before any request. */
+    public static final class FarmProblem extends IllegalStateException {
+        public enum Reason {
+            NO_CONNECTION("Keine Verbindung zur Pferdedatenbank"),
+            RECORD_MISSING("Tierakte nicht im Register gefunden"),
+            RECORDS_LOADING("Tierregister wird noch geladen"),
+            NO_ANIMAL_RIGHT("Keine Berechtigung für dieses Tier"),
+            FARMS_LOADING("Höfe werden noch geladen"),
+            FARMS_FAILED("Höfe konnten nicht geladen werden"),
+            FARM_NOT_FOUND("Hof nicht gefunden"),
+            NO_FARM_RIGHT("Keine Berechtigung für diesen Hof");
+
+            private final String message;
+
+            Reason(String message) {
+                this.message = message;
+            }
+        }
+
+        private final Reason reason;
+
+        FarmProblem(Reason reason) {
+            super(reason.message);
+            this.reason = reason;
+        }
+
+        public Reason reason() {
+            return reason;
+        }
+    }
+
     private static void requireCurrentConnection(long generation) {
         if (generation != connectionGeneration || !onOttonien.getAsBoolean()) {
             throw new java.util.concurrent.CancellationException("Tierantwort gehört zu einer beendeten Verbindung");
@@ -426,8 +482,9 @@ public final class HorseRegistry {
     public static synchronized CompletableFuture<AnimalBreedingHorse> saveNameAndFarm(
             UUID entityUuid, String registryName, AnimalBreedingHorseLocation location,
             String coatColor, String marking, String farmKey) {
-        if (farmKey != null && farms.stream().noneMatch(f -> f.nameKey().equals(farmKey) && f.canEdit())) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Keine Freigabe für den ausgewählten Hof"));
+        if (farmKey != null) {
+            FarmProblem.Reason reason = farmReason(farmKey);
+            if (reason != null) return CompletableFuture.failedFuture(new FarmProblem(reason));
         }
         long generation = connectionGeneration;
         return saveName(entityUuid, registryName, location, coatColor, marking).thenCompose(saved -> {
@@ -460,11 +517,27 @@ public final class HorseRegistry {
         }
         long generation = connectionGeneration;
         long request = ++farmsRequest;
-        farms = List.of();
-        return api.animalBreedingFarms().thenApply(loaded -> {
+        farmsLoading = true;
+        CompletableFuture<List<AnimalBreedingFarm>> pending;
+        try {
+            pending = api.animalBreedingFarms();
+        } catch (RuntimeException error) {
+            pending = CompletableFuture.failedFuture(error);
+        }
+        // The previous list stays until the new one arrived; a failed refresh keeps it.
+        return pending.whenComplete((loaded, error) -> {
+            synchronized (HorseRegistry.class) {
+                if (generation != connectionGeneration || request != farmsRequest) return;
+                farmsLoading = false;
+                farmsFailed = error != null;
+                if (error == null) {
+                    farms = sortedFarms(loaded);
+                    farmsLoaded = true;
+                }
+            }
+        }).thenApply(loaded -> {
             synchronized (HorseRegistry.class) {
                 requireCurrentConnection(generation);
-                if (request == farmsRequest) farms = sortedFarms(loaded);
                 return farms;
             }
         });
@@ -482,6 +555,7 @@ public final class HorseRegistry {
                     throw new IllegalStateException("Hof der Antwort stimmt nicht überein");
                 }
                 farmsRequest++;
+                farmsLoading = false;
                 var updated = new ArrayList<>(farms);
                 updated.removeIf(farm -> farm.nameKey().equals(created.nameKey()));
                 updated.add(created);
@@ -495,10 +569,18 @@ public final class HorseRegistry {
                                                      AnimalBreedingHorseLocation location) {
         AnimalBreedingHorse horse = uuid == null ? null : DATABASE_RECORDS.get(uuid);
         AnimalBreedingFarm farm = farms.stream().filter(f -> f.nameKey().equals(farmKey)).findFirst().orElse(null);
-        if (api == null || !onOttonien.getAsBoolean() || horse == null
-                || !(horse.canEdit() || horse.canManage()) || farm == null || !farm.canEdit()) {
-            return CompletableFuture.failedFuture(new IllegalStateException("Keine Freigabe für Tier oder Hof"));
+        if (api == null || !onOttonien.getAsBoolean()) {
+            return CompletableFuture.failedFuture(new FarmProblem(FarmProblem.Reason.NO_CONNECTION));
         }
+        if (horse == null) {
+            return CompletableFuture.failedFuture(new FarmProblem(databaseLoading && !databaseKnown
+                    ? FarmProblem.Reason.RECORDS_LOADING : FarmProblem.Reason.RECORD_MISSING));
+        }
+        if (!(horse.canEdit() || horse.canManage())) {
+            return CompletableFuture.failedFuture(new FarmProblem(FarmProblem.Reason.NO_ANIMAL_RIGHT));
+        }
+        FarmProblem.Reason farmReason = farmReason(farmKey);
+        if (farmReason != null) return CompletableFuture.failedFuture(new FarmProblem(farmReason));
         // Advance only the version we actually read. Concurrent changes then conflict
         // on the API instead of being overwritten by an arbitrary current timestamp.
         long version = Math.addExact(horse.updatedAtEpochMillis(), 1);
@@ -520,6 +602,7 @@ public final class HorseRegistry {
                 DATABASE_RECORDS.put(uuid, stored);
                 NAMES.put(uuid, new AnimalBreedingHorseName(stored.entityUuid(), stored.registryName(), stored.revision()));
                 farmsRequest++;
+                farmsLoading = false;
                 farms = farms.stream().map(f -> {
                     int change = f.name().equalsIgnoreCase(horse.currentFarm()) ? -1 : 0;
                     if (f.nameKey().equals(farmKey)) change++;
@@ -531,6 +614,27 @@ public final class HorseRegistry {
         });
     }
 
+    /** Why this farm cannot be assigned right now, or null when it can. */
+    private static FarmProblem.Reason farmReason(String farmKey) {
+        AnimalBreedingFarm farm = farmKey == null ? null
+                : farms.stream().filter(f -> f.nameKey().equals(farmKey)).findFirst().orElse(null);
+        if (farm == null) {
+            if (farmsLoading) return FarmProblem.Reason.FARMS_LOADING;
+            if (farmsFailed) return FarmProblem.Reason.FARMS_FAILED;
+            return FarmProblem.Reason.FARM_NOT_FOUND;
+        }
+        return farm.canEdit() ? null : FarmProblem.Reason.NO_FARM_RIGHT;
+    }
+
+    public enum FarmsState { NOT_LOADED, LOADING, LOADED, FAILED }
+
+    /** Loading state of the farm list; the list itself keeps its old content while loading or failed. */
+    public static synchronized FarmsState farmsState() {
+        if (farmsLoading) return FarmsState.LOADING;
+        if (farmsFailed) return FarmsState.FAILED;
+        return farmsLoaded ? FarmsState.LOADED : FarmsState.NOT_LOADED;
+    }
+
     private static List<AnimalBreedingFarm> sortedFarms(List<AnimalBreedingFarm> values) {
         return values.stream().sorted(Comparator.comparing(AnimalBreedingFarm::name,
                 String.CASE_INSENSITIVE_ORDER)).toList();
@@ -539,7 +643,6 @@ public final class HorseRegistry {
     private static void invalidateReadRequests() {
         namesRequest++;
         databaseRequest++;
-        namesLoaded = false;
         databaseLoaded = false;
         databaseLoading = false;
         databaseRetryAt = 0;
@@ -571,10 +674,14 @@ public final class HorseRegistry {
         closeIdentityCache();
         connectionGeneration++;
         farmsRequest++;
+        farmsLoading = false;
+        farmsLoaded = false;
+        farmsFailed = false;
         farms = List.of();
         namingPlayer = null;
         namingPlayerRequest++;
         databaseLoaded = false;
+        databaseKnown = false;
         namesLoaded = false;
         databaseLoading = false;
         databaseRetryAt = 0;

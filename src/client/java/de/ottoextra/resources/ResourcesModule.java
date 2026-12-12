@@ -105,6 +105,9 @@ public final class ResourcesModule {
     private boolean openStatisticsRequested;
     private String statisticsDimension;
     private long statisticsWorldSince;
+    private static final long BOTTLE_DEDUP_MILLIS = 250L;
+    private long lastBottlePos = Long.MIN_VALUE;
+    private long lastBottleAt;
     private static final List<String> STATISTICS_TYPES = List.of("IRON_DEPOSIT", "COAL_DEPOSIT",
             "SALT_DEPOSIT", "MONASTERY_GARDEN", "PEAT_BOG", "CLAY_PIT");
 
@@ -192,6 +195,10 @@ public final class ResourcesModule {
             resetStatisticsTracking();
             if (statistics != null) statistics.finishRun();
             hud.clear();
+            // Swallow key presses made while off, so they do not fire once the feature is back.
+            while (confirmKey.wasPressed()) { }
+            while (hudKey.wasPressed()) { }
+            while (overviewKey.wasPressed()) { }
             return;
         }
         updateStatisticsDimension(client);
@@ -212,7 +219,7 @@ public final class ResourcesModule {
         updateEnteredResources(client);
         updatePendingConfirmationWindow(client, now);
         clearStalePendingToast();
-        while (confirmKey.wasPressed()) confirm(client);
+        while (confirmKey.wasPressed()) confirm(client, true);
         while (hudKey.wasPressed()) toggleHud(client);
         while (overviewKey.wasPressed()) {
             if (client.currentScreen == null) client.setScreen(new ResourceBookScreen(null, this, ResourceBookScreen.View.LIST));
@@ -229,7 +236,7 @@ public final class ResourcesModule {
 
     /** Re-emits the particle outlines of everything that is currently being shown. */
     private void emitOutlines(MinecraftClient client, long now) {
-        if (!config.showOutlineParticles || client.world == null || client.player == null) return;
+        if (!available() || !config.showOutlineParticles || client.world == null || client.player == null) return;
         double px = client.player.getX();
         double pz = client.player.getZ();
         String dimension = dimension(client);
@@ -417,7 +424,11 @@ public final class ResourcesModule {
         return best == null ? List.of() : List.of(best);
     }
 
-    private void confirm(MinecraftClient client) {
+    private void confirm(MinecraftClient client, boolean fromKey) {
+        // The key may share its binding with another action (for example hotbar slot 5 on R).
+        // Then it only acts on an open confirmation and never ends a run or posts a message.
+        // Typed commands are always deliberate and skip this check.
+        if (fromKey && sharesBinding(client) && !hasConfirmablePending(client)) return;
         boolean runFinished = false;
         if (available() && client.player != null) {
             if (statistics != null) runFinished = statistics.finishRun();
@@ -425,7 +436,7 @@ public final class ResourcesModule {
         }
         if (!available() || client.player == null || pending.isEmpty()) {
             message(client, Text.translatable(runFinished ? "ottoextra.resources.stats.run_finished"
-                    : "ottoextra.resources.no_pending").formatted(Formatting.GRAY));
+                    : noPendingKey(client)).formatted(Formatting.GRAY));
             return;
         }
         long now = System.currentTimeMillis();
@@ -436,12 +447,45 @@ public final class ResourcesModule {
                 .findFirst().orElse(null);
         if (selected == null) {
             message(client, Text.translatable(runFinished ? "ottoextra.resources.stats.run_finished"
-                    : "ottoextra.resources.no_pending").formatted(Formatting.GRAY));
+                    : noPendingKey(client)).formatted(Formatting.GRAY));
             return;
         }
         pending.remove(selected.resource.id());
         clearPendingToast(selected.resource.id());
         completeStart(client, selected.resource, selected.forceRestart);
+    }
+
+    /**
+     * Message for a confirm press with nothing to confirm: standing outside every registered
+     * resource gets its own hint, so the key does not seem to refer to a resource that is not there.
+     */
+    private String noPendingKey(MinecraftClient client) {
+        if (!available() || client.player == null || client.world == null) {
+            return "ottoextra.resources.no_pending";
+        }
+        String dimension = dimension(client);
+        BlockPos playerPos = client.player.getBlockPos();
+        boolean inZone = cache.stream().anyMatch(resource -> resource.dimension().equals(dimension)
+                && resource.zone().contains(playerPos));
+        return inZone ? "ottoextra.resources.no_pending" : "ottoextra.resources.no_resource_here";
+    }
+
+    /** Whether another key binding (hotbar, vanilla or mod) is bound to the same key. */
+    private boolean sharesBinding(MinecraftClient client) {
+        if (confirmKey == null || confirmKey.isUnbound() || client.options == null) return false;
+        for (KeyBinding other : client.options.allKeys) {
+            if (other != confirmKey && confirmKey.equals(other)) return true;
+        }
+        return false;
+    }
+
+    private boolean hasConfirmablePending(MinecraftClient client) {
+        if (!available() || client.player == null || pending.isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        BlockPos playerPos = client.player.getBlockPos();
+        return pending.values().stream().anyMatch(value -> sameDimension(value.resource, client)
+                && confirmationAllowed(value.resource.zone().contains(playerPos),
+                        value.outsideSinceMillis, now));
     }
 
     private void start(MinecraftClient client) {
@@ -542,6 +586,7 @@ public final class ResourcesModule {
     private void registerCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {
             var resources = ClientCommandManager.literal("resources")
+                    .requires(source -> available())
                     .executes(ctx -> { openScreen(() -> new ResourceBookScreen(null, this, ResourceBookScreen.View.LIST)); return 1; })
                     .then(ClientCommandManager.literal("stats").executes(ctx -> { openStatisticsRequested = true; return 1; }))
                     .then(ClientCommandManager.literal("overview").executes(ctx -> { openScreen(() -> new ResourceBookScreen(null, this, ResourceBookScreen.View.LIST)); return 1; }))
@@ -549,7 +594,7 @@ public final class ResourcesModule {
                     .then(ClientCommandManager.literal("hud").executes(ctx -> { toggleHud(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("nearby").executes(ctx -> { nearby(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("status").executes(ctx -> { status(MinecraftClient.getInstance()); return 1; }))
-                    .then(ClientCommandManager.literal("confirm").executes(ctx -> { confirm(MinecraftClient.getInstance()); return 1; }))
+                    .then(ClientCommandManager.literal("confirm").executes(ctx -> { confirm(MinecraftClient.getInstance(), false); return 1; }))
                     .then(ClientCommandManager.literal("start").executes(ctx -> { start(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("reset").executes(ctx -> { reset(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("map").executes(ctx -> { toggleMap(MinecraftClient.getInstance()); return 1; }))
@@ -587,11 +632,12 @@ public final class ResourcesModule {
             dispatcher.register(ClientCommandManager.literal("ottoextra")
                     .then(resources)
                     .then(ClientCommandManager.literal("resource")
-                            .then(ClientCommandManager.literal("poi").then(poiCreate))));
+                            .then(ClientCommandManager.literal("poi").requires(source -> available()).then(poiCreate))));
             dispatcher.register(ClientCommandManager.literal("ores")
+                    .requires(source -> available())
                     .then(ClientCommandManager.literal("stats").executes(ctx -> { openStatisticsRequested = true; return 1; }))
                     .then(ClientCommandManager.literal("overview").executes(ctx -> { openScreen(() -> new ResourceBookScreen(null, this, ResourceBookScreen.View.LIST)); return 1; }))
-                    .then(ClientCommandManager.literal("confirm").executes(ctx -> { confirm(MinecraftClient.getInstance()); return 1; }))
+                    .then(ClientCommandManager.literal("confirm").executes(ctx -> { confirm(MinecraftClient.getInstance(), false); return 1; }))
                     .then(ClientCommandManager.literal("start").executes(ctx -> { start(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("reset").executes(ctx -> { reset(MinecraftClient.getInstance()); return 1; }))
                     .then(ClientCommandManager.literal("map").executes(ctx -> { toggleMap(MinecraftClient.getInstance()); return 1; })));
@@ -1076,7 +1122,9 @@ public final class ResourcesModule {
     }
 
     List<ResourceSnapshot> cachedResources() { return cache; }
+    /** Entries for map icons; empty while the module is switched off or off Ottonien. */
     List<ResourceSnapshot> mapResources() {
+        if (!available()) return List.of();
         return snapshots.stream().filter(config::showsOnMap).toList();
     }
 
@@ -1128,10 +1176,20 @@ public final class ResourcesModule {
             {
                 trackStatisticsTarget(new ResourceActionbarTracker.Target(resource.id(), resource.name(),
                         resource.type(), currentDimension, statisticsRegion(resource.territoryName())), System.currentTimeMillis());
+                trackBottleHarvest(client, pos, state, interaction);
                 return;
             }
         }
         // Known resource blocks can also be tracked before a zone has been created or synchronized.
+        if (interaction.equals("BLOCK_INTERACT") && isBeeBlock(Registries.BLOCK.getId(state.getBlock()).toString())
+                && hiveHarvestable(client, state)) {
+            String blockId = Registries.BLOCK.getId(state.getBlock()).toString();
+            trackStatisticsTarget(new ResourceActionbarTracker.Target("block:" + blockId,
+                    state.getBlock().getName().getString(), "APIARY", currentDimension, statisticsRegion(null)),
+                    System.currentTimeMillis());
+            trackBottleHarvest(client, pos, state, interaction);
+            return;
+        }
         if (!interaction.equals("BLOCK_BREAK")) return;
         for (String type : STATISTICS_TYPES) {
             if (relevant(type, state, interaction)) {
@@ -1141,6 +1199,58 @@ public final class ResourcesModule {
                 return;
             }
         }
+    }
+
+    /**
+     * A glass bottle on a full hive yields honey without any item entity or actionbar text, so the
+     * click itself is the success. Both the use callback and the use mixin report one click.
+     */
+    private void trackBottleHarvest(MinecraftClient client, BlockPos pos, BlockState state, String interaction) {
+        if (!interaction.equals("BLOCK_INTERACT") || !(state.getBlock() instanceof net.minecraft.block.BeehiveBlock)) return;
+        if (!bottleHarvest(Registries.BLOCK.getId(state.getBlock()).toString(),
+                state.get(net.minecraft.block.BeehiveBlock.HONEY_LEVEL), harvestItem(client))) return;
+        long now = System.currentTimeMillis();
+        long key = pos.asLong();
+        if (key == lastBottlePos && now - lastBottleAt < BOTTLE_DEDUP_MILLIS) return;
+        lastBottlePos = key;
+        lastBottleAt = now;
+        var target = actionbarTracker.context(dimension(client), now);
+        if (target == null) return;
+        // Through the pickup tracker, so a server actionbar for the same harvest is attached, not counted again.
+        pickupTracker.directSuccess(statistics(), target, now);
+    }
+
+    /**
+     * Item vanilla would use on the hive: a sneaking click with an item never reaches the block, and the
+     * off hand only acts when the main hand holds neither a bottle nor shears.
+     */
+    private static String harvestItem(MinecraftClient client) {
+        var player = client.player;
+        if (player.shouldCancelInteraction()
+                && (!player.getMainHandStack().isEmpty() || !player.getOffHandStack().isEmpty())) return "";
+        String main = Registries.ITEM.getId(player.getMainHandStack().getItem()).toString();
+        if (hiveTool(main)) return main;
+        return Registries.ITEM.getId(player.getOffHandStack().getItem()).toString();
+    }
+
+    private static boolean hiveTool(String itemId) {
+        return itemId.equals("minecraft:glass_bottle") || itemId.equals("minecraft:shears");
+    }
+
+    /** Only a click that can actually harvest (full hive, bottle or shears) arms the actionbar context. */
+    private static boolean hiveHarvestable(MinecraftClient client, BlockState state) {
+        return state.getBlock() instanceof net.minecraft.block.BeehiveBlock
+                && state.get(net.minecraft.block.BeehiveBlock.HONEY_LEVEL) >= 5
+                && hiveTool(harvestItem(client));
+    }
+
+    static boolean isBeeBlock(String id) {
+        return id.equals("minecraft:bee_nest") || id.equals("minecraft:beehive");
+    }
+
+    /** Honey can be bottled from a bee nest or beehive at honey level 5 with a glass bottle. */
+    static boolean bottleHarvest(String blockId, int honeyLevel, String heldItemId) {
+        return isBeeBlock(blockId) && honeyLevel >= 5 && heldItemId.equals("minecraft:glass_bottle");
     }
 
     private void trackStatisticsTarget(ResourceActionbarTracker.Target target, long now) {
@@ -1157,11 +1267,18 @@ public final class ResourcesModule {
         pickupTracker.reset();
     }
 
+    /** Gefolge name for statistics: the entry's own, else the one landed on the player's position. Never the Lehen name. */
     private String statisticsRegion(String territoryName) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        String here = client.player == null ? "" : ResourceTerritories.nameAt(dimension(client),
+                client.player.getX(), client.player.getZ());
+        return statisticsRegion(territoryName, here, currentTerritory);
+    }
+
+    static String statisticsRegion(String territoryName, String atPlayer, String current) {
         if (territoryName != null && !territoryName.isBlank()) return territoryName;
-        var region = RegionMessageService.current();
-        // Never carry a stale HUD region across a connection or dimension change.
-        return region != null && region.updatedAtMs() >= statisticsWorldSince ? region.regionName() : "";
+        if (atPlayer != null && !atPlayer.isBlank()) return atPlayer;
+        return current == null ? "" : current;
     }
 
     void onActionbar(Text message) {

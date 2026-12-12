@@ -1127,7 +1127,8 @@ public final class LetterEditorScreen extends Screen {
         String t = text();
         int end = Math.min(cursor, t.length());
         int open = t.lastIndexOf("{{", end - 1);
-        if (open < 0) {
+        // Cursor between the two braces of "{{": open + 2 > end would throw on every rendered frame.
+        if (open < 0 || open + 2 > end) {
             return null;
         }
         String between = t.substring(open + 2, end);
@@ -1464,9 +1465,11 @@ public final class LetterEditorScreen extends Screen {
             return;
         }
         String t = text();
-        String selected = LetterFormattingCodes.activePrefixBefore(t, selStart())
-                + t.substring(selStart(), selEnd());
-        config.letter.signature = selected;
+        int from = Math.max(0, Math.min(selStart(), t.length()));
+        int to = Math.max(from, Math.min(selEnd(), t.length()));
+        String selected = LetterFormattingCodes.activePrefixBefore(t, from) + t.substring(from, to);
+        config.letter.signature = de.ottoextra.letter.placeholder.SignatureExpander
+                .stripDanglingSection(selected);
         config.save();
         status = Text.translatable("ottoextra.letter.signature.saved").getString();
     }

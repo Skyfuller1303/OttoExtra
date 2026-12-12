@@ -177,6 +177,7 @@ public final class SettingsLayout {
                                     new Entry("nametags.showTitle", B),
                                     new Entry("nametags.showRpName", B),
                                     new Entry("nametags.showPlayerName", B),
+                                    new Entry("nametags.showApiNames", B),
                                     new Entry("nametags.titleScale", M),
                                     new Entry("nametags.nameScale", M),
                                     new Entry("nametags.accountScale", M),

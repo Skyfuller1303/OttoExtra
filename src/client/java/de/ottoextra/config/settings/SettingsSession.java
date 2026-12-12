@@ -97,10 +97,14 @@ final class SettingsSession {
 
     void discardAndClose() {
         boolean oldNobilityColor = config.rpnames.nobilityColorForAllTitles;
+        String oldPlayerColor = config.rpnames.globalPlayerNameColor;
+        String oldRpColor = config.rpnames.globalRpNameColor;
         String view = config.settingsView;
         config.restoreFrom(snapshot);
         config.settingsView = view;
-        if (oldNobilityColor != config.rpnames.nobilityColorForAllTitles) {
+        if (oldNobilityColor != config.rpnames.nobilityColorForAllTitles
+                || !java.util.Objects.equals(oldPlayerColor, config.rpnames.globalPlayerNameColor)
+                || !java.util.Objects.equals(oldRpColor, config.rpnames.globalRpNameColor)) {
             de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
         }
         if (!view.equals(persistedView)) {

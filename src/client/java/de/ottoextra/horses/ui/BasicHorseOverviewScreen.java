@@ -728,12 +728,24 @@ public final class BasicHorseOverviewScreen extends Screen {
     static String farmError(Throwable failure, boolean creating) {
         while (failure instanceof CompletionException && failure.getCause() != null) failure = failure.getCause();
         String key = "ottoextra.horses.farms.failed";
+        if (failure instanceof HorseRegistry.FarmProblem problem) {
+            return Text.translatableWithFallback(problemKey(problem.reason()), problem.getMessage()).getString();
+        }
         if (failure instanceof ApiProblem.ApiException api) {
             if (api.problem().isHttpStatus(403)) key = "ottoextra.horses.farms.forbidden";
             if (api.problem().isHttpStatus(409)) key = creating
                     ? "ottoextra.horses.farms.name_taken" : "ottoextra.horses.farms.conflict";
         }
-        return Text.translatable(key).getString();
+        String text = Text.translatable(key).getString();
+        if (failure instanceof ApiProblem.ApiException api && key.equals("ottoextra.horses.farms.failed")
+                && api.problem().message() != null && !api.problem().message().isBlank()) {
+            text += " (" + api.problem().message() + ")";
+        }
+        return text;
+    }
+
+    private static String problemKey(HorseRegistry.FarmProblem.Reason reason) {
+        return "ottoextra.horses.farms.problem." + reason.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     // ---- geometry ------------------------------------------------------------------
