@@ -10,6 +10,7 @@ import de.ottoextra.rpnames.model.RpNameSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.network.PlayerListEntry;
 
 import java.nio.charset.StandardCharsets;
@@ -26,6 +27,9 @@ public final class RpNamesModule implements OttoExtraModule {
 
     private int tickCounter = 0;
     private int titleTickCounter = 0;
+    private long tablistBaseline;
+    private final java.util.Map<de.ottoextra.rpnames.model.LocalRpProfile, String> tablistTitles =
+            new java.util.WeakHashMap<>();
     private int historyRefreshTicks = -1;
     private net.minecraft.client.option.KeyBinding peopleKey;
     private final java.util.Set<String> pendingMeetApiRequests =
@@ -90,41 +94,13 @@ public final class RpNamesModule implements OttoExtraModule {
                 net.minecraft.client.option.KeyBinding.Category.MISC);
         net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper.registerKeyBinding(peopleKey);
 
-        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register(
-                (player, world, hand, entity, hitResult) -> {
-                    boolean meet = RpNamesServices.proactiveMeetEnabled();
-                    boolean book = RpNamesServices.openBookOnClickEnabled();
-                    if (!world.isClient() || hand != net.minecraft.util.Hand.MAIN_HAND
-                            || (!meet && !book) || !player.isSneaking()
-                            || !(entity instanceof net.minecraft.entity.player.PlayerEntity target)) {
-                        return net.minecraft.util.ActionResult.PASS;
-                    }
-                    MinecraftClient client = MinecraftClient.getInstance();
-                    if (isCombatBossBarActive(client)) {
-                        return net.minecraft.util.ActionResult.PASS;
-                    }
-                    String account = target.getGameProfile().name();
-                    String uuid = target.getUuid() != null ? target.getUuid().toString() : null;
-                    var p = RpNamesServices.store() != null
-                            ? RpNamesServices.store().findByName(account).orElse(null) : null;
-                    boolean unknown = p == null || !RpNamesServices.isKnownForDisplay(p);
-                    if (meet && unknown) {
-                        if (hasLocalMeetPrefill(p, RpNamesServices.meetSuggestion(account))) {
-                            client.execute(() -> openLocalMeetScreen(client, account, uuid));
-                        } else {
-                            requestCurrentIdentityAndOpenMeetScreen(context, account, uuid);
-                        }
-                    } else if (book) {
-                        client.execute(() -> {
-                            if (!isCombatBossBarActive(client)) {
-                                de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen
-                                        .openFor(null, account, uuid);
-                            }
-                        });
-                    }
-                    return net.minecraft.util.ActionResult.SUCCESS;
-                });
+        RpNamesServices.setChatMeetHandler((parent, profile) ->
+                openMeet(context, parent, profile.accountName, profile.uuid));
 
+        // Shift + right-click on a player is handled by the server's own GUI; the client no longer
+        // intercepts it with the people book or the meet dialog.
+
+        ServerProfileHeadClick.register();
         MeetMarkerRenderer.register();
         de.ottoextra.rpnames.inspect.InspectMode.register(context.config().rpnames);
 
@@ -132,13 +108,30 @@ public final class RpNamesModule implements OttoExtraModule {
                 RpNamesServices.store().size());
     }
 
+    private void openMeet(OttoExtraContext context, Screen parent, String account, String uuid) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.world == null || client.player == null || client.currentScreen != parent
+                || !RpNamesServices.proactiveMeetEnabled() || isCombatBossBarActive(client)) return;
+        if (uuid == null || uuid.isBlank()) {
+            var entry = client.getNetworkHandler() == null ? null : client.getNetworkHandler().getPlayerListEntry(account);
+            if (entry != null) uuid = entry.getProfile().id().toString();
+        }
+        var profile = RpNamesServices.displayProfile(uuid, account).orElse(null);
+        if (profile != null && RpNamesServices.isKnownForDisplay(profile)) return;
+        if (hasLocalMeetPrefill(profile, RpNamesServices.meetSuggestion(account)) || uuid == null || uuid.isBlank()) {
+            openLocalMeetScreen(client, parent, account, uuid);
+        } else {
+            requestCurrentIdentityAndOpenMeetScreen(context, parent, account, uuid);
+        }
+    }
+
     /**
-     * Lädt beim Shift-Rechtsklick zuerst den aktuellen Spielerstand über
-     * public-player (beziehungsweise v2 mit Public-Fallback). Erst nachdem die
+     * Lädt beim Kennenlernen ohne lokale Namensdaten den aktuellen Spielerstand über
+     * die authentifizierte v2-Spielerabfrage. Erst nachdem die
      * Antwort vorliegt, wird das Kennenlernfenster geöffnet.
      */
     private void requestCurrentIdentityAndOpenMeetScreen(
-            OttoExtraContext context, String account, String uuidText) {
+            OttoExtraContext context, Screen parent, String account, String uuidText) {
         if (account == null || account.isBlank() || uuidText == null || uuidText.isBlank()) {
             showMeetLookupError("Spieler-UUID fehlt");
             return;
@@ -161,13 +154,18 @@ public final class RpNamesModule implements OttoExtraModule {
                 "[rpnames] Lade aktuellen API-Stand für {} ({}) vor dem Kennenlernen.",
                 account, uuid);
 
+        var requestedWorld = MinecraftClient.getInstance().world;
+        var requestedStore = RpNamesServices.store();
+        long requestRevision = requestedStore == null ? 0 : requestedStore.beginTitleRequest();
+
         context.api().player(uuid).whenComplete((profile, error) -> {
             MinecraftClient client = MinecraftClient.getInstance();
             client.execute(() -> {
                 pendingMeetApiRequests.remove(requestKey);
 
                 if (client.world == null || client.player == null
-                        || !RpNamesServices.isActive()
+                        || client.world != requestedWorld || client.currentScreen != parent
+                        || !RpNamesServices.proactiveMeetEnabled()
                         || isCombatBossBarActive(client)) {
                     return;
                 }
@@ -176,13 +174,13 @@ public final class RpNamesModule implements OttoExtraModule {
                     DebugLog.debug(
                             "[rpnames] Aktueller API-Stand nicht verfügbar — nutze lokale Daten ({}).",
                             summarizeError(error));
-                    openLocalMeetScreen(client, account, uuid.toString());
+                    openLocalMeetScreen(client, parent, account, uuid.toString());
                     return;
                 }
                 if (profile == null) {
                     DebugLog.debug(
                             "[rpnames] API-Spielerprofil leer — nutze lokale Daten.");
-                    openLocalMeetScreen(client, account, uuid.toString());
+                    openLocalMeetScreen(client, parent, account, uuid.toString());
                     return;
                 }
 
@@ -190,7 +188,7 @@ public final class RpNamesModule implements OttoExtraModule {
                 if (apiUuid != null && !apiUuid.equalsIgnoreCase(uuid.toString())) {
                     DebugLog.debug(
                             "[rpnames] Fremde UUID in API-Antwort — nutze lokale Daten.");
-                    openLocalMeetScreen(client, account, uuid.toString());
+                    openLocalMeetScreen(client, parent, account, uuid.toString());
                     return;
                 }
 
@@ -198,7 +196,7 @@ public final class RpNamesModule implements OttoExtraModule {
                 if (apiAccount != null && !apiAccount.equalsIgnoreCase(account)) {
                     DebugLog.debug(
                             "[rpnames] Fremder Account in API-Antwort — nutze lokale Daten.");
-                    openLocalMeetScreen(client, account, uuid.toString());
+                    openLocalMeetScreen(client, parent, account, uuid.toString());
                     return;
                 }
 
@@ -207,17 +205,22 @@ public final class RpNamesModule implements OttoExtraModule {
                         cleanApiText(profile.rp_name()),
                         fallbackProfileName(profile, account));
                 String title = cleanApiText(profile.title());
+                String apiState = cleanApiText(profile.state());
 
                 var store = RpNamesServices.store();
-                if (store != null) {
-                    store.ensureSeen(account, responseUuid, RpNameSource.SEEN_ONLINE);
-                    store.importApi(account, responseUuid, rpName, title);
+                if (store != null && store == requestedStore) {
+                    var current = store.ensureSeen(account, responseUuid, RpNameSource.SEEN_ONLINE);
+                    store.importApi(account, responseUuid, rpName, title, apiState, requestRevision);
+                    if (current.titleRevision > requestRevision || current.titleLocked || current.locked) {
+                        title = current.title;
+                    }
                 }
 
                 // Direkte API-Werte werden an das Fenster übergeben. Dadurch
                 // kann kein älterer lokaler Chat-Vorschlag die Anzeige ersetzen.
-                client.setScreen(new de.ottoextra.rpnames.ui.MeetPersonScreen(
-                        null, account, responseUuid, rpName, title));
+                // The people book replaces the old meet dialog; it shows the API values unsaved.
+                de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen.openForMeet(
+                        parent, account, responseUuid, rpName, title);
 
                 DebugLog.debug(
                         "[rpnames] API-Spielerprofil geladen: account={}, rpName={}, title={}",
@@ -231,18 +234,17 @@ public final class RpNamesModule implements OttoExtraModule {
             de.ottoextra.rpnames.model.LocalRpProfile profile,
             RpNamesServices.MeetSuggestion suggestion) {
         return (profile != null && profile.hasRpName())
-                || (suggestion != null && suggestion.rpName() != null
-                && !suggestion.rpName().isBlank());
+                || (suggestion != null && de.ottoextra.rpnames.model.LocalRpProfile
+                .isKnownRpName(suggestion.rpName()));
     }
 
     private static void openLocalMeetScreen(
-            MinecraftClient client, String account, String uuid) {
+            MinecraftClient client, Screen parent, String account, String uuid) {
         if (client == null || client.world == null || client.player == null
-                || !RpNamesServices.isActive() || isCombatBossBarActive(client)) {
+                || client.currentScreen != parent || !RpNamesServices.proactiveMeetEnabled() || isCombatBossBarActive(client)) {
             return;
         }
-        client.setScreen(new de.ottoextra.rpnames.ui.MeetPersonScreen(
-                null, account, uuid));
+        de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen.openForMeet(parent, account, uuid);
     }
 
     static boolean isCombatBossBarName(String displayName) {
@@ -250,7 +252,7 @@ public final class RpNamesModule implements OttoExtraModule {
                 && displayName.toLowerCase(Locale.ROOT).contains(COMBAT_BOSS_BAR_TEXT);
     }
 
-    private static boolean isCombatBossBarActive(MinecraftClient client) {
+    public static boolean isCombatBossBarActive(MinecraftClient client) {
         if (client == null || client.inGameHud == null) {
             return false;
         }
@@ -338,6 +340,14 @@ public final class RpNamesModule implements OttoExtraModule {
                                 .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
                                         .literal("rpnames")
                                         .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
+                                                .literal("buch")
+                                                .executes(c -> openPeopleBook(null))
+                                                .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
+                                                        .argument("spieler", com.mojang.brigadier.arguments
+                                                                .StringArgumentType.word())
+                                                        .executes(c -> openPeopleBook(com.mojang.brigadier.arguments
+                                                                .StringArgumentType.getString(c, "spieler")))))
+                                        .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
                                                 .literal("hoverdebug")
                                                 .then(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager
                                                         .literal("on")
@@ -358,6 +368,22 @@ public final class RpNamesModule implements OttoExtraModule {
                                                         }))))));
     }
 
+    /**
+     * Opens the people book, optionally with a player selected. Deferred to the next tick
+     * because the chat screen closes right after the command runs.
+     */
+    private static int openPeopleBook(String player) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        client.send(() -> {
+            if (player == null || player.isBlank()) {
+                client.setScreen(new de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen(null));
+            } else {
+                de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen.openFor(null, player, null);
+            }
+        });
+        return 1;
+    }
+
     private static void feedback(String text) {
         var client = MinecraftClient.getInstance();
         if (client.player != null) {
@@ -374,13 +400,26 @@ public final class RpNamesModule implements OttoExtraModule {
                 }
 
                 de.ottoextra.chat.SkinCache.remember(profile);
-                if (client.player != null
-                        && profile.id() != null
-                        && profile.id().equals(client.player.getUuid())) {
+                if (client.player != null) {
+                    var ownProfile = client.player.getGameProfile();
+                    boolean ownUuid = profile.id() != null
+                            && profile.id().equals(client.player.getUuid());
+                    boolean ownAccount = ownProfile != null && ownProfile.name() != null
+                            && profile.name().equalsIgnoreCase(ownProfile.name());
+                    if (ownUuid || ownAccount) {
+                        continue;
+                    }
+                }
+                String uuid = profile.id() != null ? profile.id().toString() : null;
+                var canonical = RpNamesServices.concurrentTablistAlias(
+                        uuid, profile.name()).orElse(null);
+                if (canonical != null) {
+                    RpNamesServices.store().removeSyntheticTablistAlias(
+                            profile.name(), uuid, canonical);
                     continue;
                 }
                 RpNamesServices.store().ensureSeen(profile.name(),
-                        profile.id() != null ? profile.id().toString() : null,
+                        uuid,
                         RpNameSource.SEEN_TABLIST);
             }
             de.ottoextra.chat.SkinCache.flush();
@@ -394,6 +433,7 @@ public final class RpNamesModule implements OttoExtraModule {
 
     private void syncTitlesFromTablist(MinecraftClient client) {
         if (!RpNamesServices.config().tablistTitlesAlways) {
+            tablistTitles.clear();
             return;
         }
         try {
@@ -412,12 +452,14 @@ public final class RpNamesModule implements OttoExtraModule {
 
                 String title = de.ottoextra.rpnames.tablist.TablistNameFormatter
                         .extractServerTitle(display, profile.name());
-                if (!title.isEmpty()) {
-
-                    RpNamesServices.store().updateTitleIfChanged(profile.name(),
-                            profile.id() != null ? profile.id().toString() : null, title);
+                String uuid = profile.id() == null ? null : profile.id().toString();
+                var store = RpNamesServices.store();
+                var person = store.find(uuid, profile.name()).orElse(null);
+                if (person != null && changedTablistTitle(person, title)) {
+                    store.updateTitleIfChanged(profile.name(), uuid, title);
                 }
             }
+            tablistBaseline = RpNamesServices.store().currentTitleRevision();
             titleSyncFailureLog.onSuccess();
         } catch (Throwable t) {
             if (titleSyncFailureLog.onFailure()) {
@@ -426,9 +468,23 @@ public final class RpNamesModule implements OttoExtraModule {
         }
     }
 
+    /** Re-reading an unchanged tab entry must not roll back a newer chat or GUI observation. */
+    boolean changedTablistTitle(de.ottoextra.rpnames.model.LocalRpProfile person, String title) {
+        if (title.isBlank() || person.locked || person.titleLocked) {
+            tablistTitles.remove(person);
+            return false;
+        }
+        String previous = tablistTitles.put(person, title);
+        // Until the first poll, the raw entry may predate a chat or GUI update.
+        if (previous == null && person.titleRevision > tablistBaseline) return false;
+        return !title.equals(previous);
+    }
+
     @Override
     public void onServerJoin(OttoExtraContext context) {
+        tablistTitles.clear();
         RpNamesServices.setActive(true);
+        RpNamesServices.expectOwnJoinGreeting();
         // MoreChatHistory stellt alte Zeilen erst nach dem Join wieder her.
         // Der verzögerte Lauf aktualisiert auch diese Nachrichten mit den
         // inzwischen manuell geänderten RP-Profilen.
@@ -448,11 +504,14 @@ public final class RpNamesModule implements OttoExtraModule {
                             DebugLog.debug("[rpnames] Auto-API-Abgleich: {}", result);
                         }
                     });
+            tablistBaseline = store.currentTitleRevision();
+            titleTickCounter = TITLE_SYNC_INTERVAL_TICKS - 1;
         }
     }
 
     @Override
     public void onDisconnect(OttoExtraContext context) {
+        tablistTitles.clear();
         RpNamesServices.setActive(false);
         historyRefreshTicks = -1;
         de.ottoextra.rpnames.upload.RpNameUploadService.resetObservedSession();

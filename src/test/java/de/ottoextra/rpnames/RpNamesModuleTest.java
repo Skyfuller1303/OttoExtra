@@ -8,6 +8,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RpNamesModuleTest {
 
     @Test
+    void firstPollDoesNotOverrideALiveTitleObservedSinceJoin() {
+        var module = new RpNamesModule();
+        var profile = new de.ottoextra.rpnames.model.LocalRpProfile();
+        profile.title = "Graf";
+        profile.titleRevision = 1;
+        assertFalse(module.changedTablistTitle(profile, "Ritter"));
+        assertFalse(module.changedTablistTitle(profile, "Ritter"));
+        assertTrue(module.changedTablistTitle(profile, "Prior"));
+    }
+
+    @Test
+    void unchangedTablistDoesNotReapplyAnOldTitleAfterChatUpdates() {
+        var module = new RpNamesModule();
+        var profile = new de.ottoextra.rpnames.model.LocalRpProfile();
+        assertTrue(module.changedTablistTitle(profile, "Ritter"));
+        profile.title = "Graf";
+        assertFalse(module.changedTablistTitle(profile, "Ritter"));
+        assertTrue(module.changedTablistTitle(profile, "Freiherr"));
+        profile.titleLocked = true;
+        assertFalse(module.changedTablistTitle(profile, "Prior"));
+        profile.titleLocked = false;
+        assertTrue(module.changedTablistTitle(profile, "Prior"));
+    }
+
+    @Test
     void combatBossBarMatchesCaseInsensitively() {
         assertTrue(RpNamesModule.isCombatBossBarName("IM KAMPF"));
         assertTrue(RpNamesModule.isCombatBossBarName("im kampf"));
@@ -33,6 +58,15 @@ class RpNamesModuleTest {
                 new RpNamesServices.MeetSuggestion("Botin Ulrike", "")));
         assertFalse(RpNamesModule.hasLocalMeetPrefill(profile,
                 new RpNamesServices.MeetSuggestion("  ", "Bote")));
+    }
+
+    @Test
+    void unknownPlaceholderCannotSuppressIdentityLookup() {
+        var profile = new de.ottoextra.rpnames.model.LocalRpProfile();
+        profile.rpName = " Unbekannt ";
+        assertFalse(RpNamesModule.hasLocalMeetPrefill(profile, null));
+        assertFalse(RpNamesModule.hasLocalMeetPrefill(null,
+                new RpNamesServices.MeetSuggestion(" Unbekannt ", "Graf")));
     }
 
     @Test

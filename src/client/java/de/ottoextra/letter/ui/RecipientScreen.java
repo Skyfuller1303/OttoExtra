@@ -3,6 +3,7 @@ package de.ottoextra.letter.ui;
 import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.letter.LetterDraft;
 import de.ottoextra.letter.LetterServices;
+import de.ottoextra.letter.RecentRecipients;
 import de.ottoextra.rpnames.RpNamesServices;
 import de.ottoextra.rpnames.model.LocalRpProfile;
 import net.minecraft.client.MinecraftClient;
@@ -14,9 +15,10 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public final class RecipientScreen extends Screen {
 
@@ -58,19 +60,33 @@ public final class RecipientScreen extends Screen {
             refilter();
         });
         addDrawableChild(searchField);
+        de.ottoextra.ui.complete.TabCompletion.attach(searchField, de.ottoextra.ui.complete.TabCompletionSources::people);
         ButtonWidget send = ButtonWidget.builder(
                 Text.translatable("ottoextra.letter.recipient.send"), b -> {
                     if (selected != null) {
 
-                        LetterServices.sendPost(config, selected);
-                        LetterServices.consumePending();
-                        MinecraftClient.getInstance().setScreen(null);
+                        if (LetterServices.isSending()) {
+                            waitForWrite();
+                            return;
+                        }
+
+                        if (LetterServices.sendPost(config, selected)) {
+                            LetterServices.consumePending();
+                            MinecraftClient.getInstance().setScreen(null);
+                        }
                     }
                 }).dimensions(width / 2 - 102, height - 30, 100, 20).build();
         addDrawableChild(send);
         addDrawableChild(ButtonWidget.builder(Text.translatable("gui.back"), b -> close())
                 .dimensions(width / 2 + 2, height - 30, 100, 20).build());
         refilter();
+    }
+
+    private static void waitForWrite() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player != null) {
+            client.player.sendMessage(Text.translatable("ottoextra.letter.write.wait"), false);
+        }
     }
 
     private void refilter() {
@@ -80,8 +96,8 @@ public final class RecipientScreen extends Screen {
         }
         String q = searchField == null ? ""
                 : searchField.getText().toLowerCase(Locale.ROOT).trim();
-        for (LocalRpProfile p : RpNamesServices.store().all()) {
-            if (p.accountName == null) {
+        for (LocalRpProfile p : RpNamesServices.store().currentAccounts()) {
+            if (p.accountName == null || p.accountName.isBlank()) {
                 continue;
             }
             if (q.isEmpty() || p.accountName.toLowerCase(Locale.ROOT).contains(q)
@@ -90,9 +106,18 @@ public final class RecipientScreen extends Screen {
             }
         }
 
-        filtered.sort(Comparator
-                .comparing((LocalRpProfile p) -> !isOnline(p))
-                .thenComparing(p -> p.accountName.toLowerCase(Locale.ROOT)));
+        // Zuletzt angeschriebene zuerst, dann Online-Spieler, dann alphabetisch.
+        List<String> recent = RecentRecipients.load();
+        Map<String, LocalRpProfile> byName = new HashMap<>();
+        for (LocalRpProfile p : filtered) {
+            byName.putIfAbsent(p.accountName, p);
+        }
+        List<String> order = RecentRecipients.order(new ArrayList<>(byName.keySet()), recent,
+                name -> isOnline(byName.get(name)));
+        filtered.clear();
+        for (String name : order) {
+            filtered.add(byName.get(name));
+        }
     }
 
     private boolean isOnline(LocalRpProfile p) {
@@ -129,7 +154,7 @@ public final class RecipientScreen extends Screen {
             }
         }
         if (entry != null) {
-            return entry.getSkinTextures();
+            return de.ottoextra.chat.ChatHeads.skinForUuid(entry.getProfile().id(), entry.getProfile().name());
         }
 
         if (p.uuid != null && !p.uuid.isBlank()) {

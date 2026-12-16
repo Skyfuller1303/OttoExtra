@@ -1,11 +1,14 @@
 package de.ottoextra.rpnames;
 
+import de.ottoextra.OttoExtra;
+import de.ottoextra.chat.ChatSpeakerClassifier;
 import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.rpnames.chat.ChatNameRewriter;
 import de.ottoextra.rpnames.chat.HoverIdentityParser;
 import de.ottoextra.rpnames.chat.OttoChatChannel;
 import de.ottoextra.rpnames.model.KnowledgeState;
 import de.ottoextra.rpnames.model.LocalRpProfile;
+import de.ottoextra.rpnames.model.RpIdentityText;
 import de.ottoextra.rpnames.model.RpNameSource;
 import de.ottoextra.rpnames.store.LocalRpIdentityStore;
 import de.ottoextra.rpnames.title.TitleRegistry;
@@ -20,6 +23,13 @@ public final class RpNamesServices {
     private static volatile ChatNameRewriter rewriter;
     private static volatile OttoExtraConfig.RpNames config;
     private static volatile boolean active = false;
+    private static volatile long ownJoinGreetingDeadlineNanos;
+    private static volatile String cachedLocalAccount;
+    private static volatile LocalRpProfile cachedLocalProfile;
+    private static volatile long tablistIdentityCacheAt;
+    private static volatile java.util.Map<String, java.util.List<String>>
+            tablistIdentityCache = java.util.Map.of();
+    private static java.util.function.BiConsumer<net.minecraft.client.gui.screen.Screen, LocalRpProfile> chatMeetHandler;
 
     /*
      * Die Ottonien-Chatzeile enthält vor dem sichtbaren RP-Namen einen
@@ -39,7 +49,8 @@ public final class RpNamesServices {
     private record VisibleChatSpeaker(
             String accountName,
             String uuid,
-            String rpName
+            String rpName,
+            String title
     ) {
     }
 
@@ -84,6 +95,10 @@ public final class RpNamesServices {
                 new ChatNameRewriter(newStore, newTitles);
 
         store = newStore;
+        cachedLocalAccount = null;
+        cachedLocalProfile = null;
+        tablistIdentityCacheAt = 0L;
+        tablistIdentityCache = java.util.Map.of();
         titles = newTitles;
         catalog = newCatalog;
         hoverParser = newHoverParser;
@@ -92,6 +107,63 @@ public final class RpNamesServices {
 
     static void setActive(boolean value) {
         active = value;
+        if (!value) {
+            ownJoinGreetingDeadlineNanos = 0L;
+            pendingMeet.clear();
+            suggestions.clear();
+            cachedLocalAccount = null;
+            cachedLocalProfile = null;
+            tablistIdentityCacheAt = 0L;
+            tablistIdentityCache = java.util.Map.of();
+        }
+    }
+
+    static void expectOwnJoinGreeting() {
+        ownJoinGreetingDeadlineNanos = System.nanoTime()
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+    }
+
+    /** Accepts only the exact server system greeting during this client's join window. */
+    public static void processOwnJoinGreeting(Text message, boolean trustedSystem) {
+        if (!trustedSystem || !isActive() || message == null) {
+            return;
+        }
+        long deadline = ownJoinGreetingDeadlineNanos;
+        if (deadline == 0L) {
+            return;
+        }
+        if (System.nanoTime() > deadline) {
+            ownJoinGreetingDeadlineNanos = 0L;
+            return;
+        }
+        String rpName = de.ottoextra.rpnames.chat.OwnJoinGreeting.extractRpName(message.getString());
+        if (rpName == null) {
+            return;
+        }
+        ownJoinGreetingDeadlineNanos = 0L;
+
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.getSession() == null) {
+            return;
+        }
+        String account = client.getSession().getUsername();
+        if (account == null || account.isBlank()) {
+            return;
+        }
+        var uuidValue = client.player == null ? client.getSession().getUuidOrNull() : client.player.getUuid();
+        if (uuidValue == null) return;
+        String uuid = uuidValue.toString();
+        LocalRpIdentityStore currentStore = store;
+        if (currentStore == null) {
+            return;
+        }
+        currentStore.ensureSeen(account, uuid, RpNameSource.SEEN_ONLINE);
+        boolean changed = currentStore.learnIdentity(account, rpName, null, null,
+                RpNameSource.LEARNED_FROM_CHAT);
+        if (changed) {
+            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+        }
+        observedUploader.upload(account, uuid, rpName);
     }
 
     static void shutdown() {
@@ -101,7 +173,7 @@ public final class RpNamesServices {
             currentStore.shutdown();
         }
 
-        active = false;
+        setActive(false);
     }
 
     public static LocalRpIdentityStore store() {
@@ -114,6 +186,48 @@ public final class RpNamesServices {
 
     public static de.ottoextra.rpnames.title.TitleCatalogStore catalog() {
         return catalog;
+    }
+
+    public static synchronized boolean restoreBackup(java.util.function.BooleanSupplier restoreFiles) {
+        var currentTitles = titles;
+        var currentCatalog = catalog;
+        synchronized (currentTitles != null ? currentTitles : RpNamesServices.class) {
+            synchronized (currentCatalog != null ? currentCatalog : RpNamesServices.class) {
+                java.util.function.BooleanSupplier restoreAndReload = () -> {
+                    return restoreAndReload(restoreFiles,
+                            () -> { if (currentTitles != null) currentTitles.load(); },
+                            () -> { if (currentCatalog != null) currentCatalog.reloadAfterRestore(); });
+                };
+                try {
+                    return store == null ? restoreAndReload.getAsBoolean()
+                            : store.restoreBackup(restoreAndReload);
+                } catch (Exception e) {
+                    OttoExtra.LOGGER.error("[Backup] RP-Daten konnten nicht neu geladen werden: {}",
+                            e.toString());
+                    return false;
+                }
+            }
+        }
+    }
+
+    static boolean restoreAndReload(java.util.function.BooleanSupplier restoreFiles,
+                                    Runnable... reloads) {
+        boolean restored = false;
+        try {
+            restored = restoreFiles.getAsBoolean();
+        } catch (Exception e) {
+            OttoExtra.LOGGER.error("[Backup] Wiederherstellung fehlgeschlagen: {}", e.toString());
+        }
+        for (Runnable reload : reloads) {
+            try {
+                reload.run();
+            } catch (Exception e) {
+                restored = false;
+                OttoExtra.LOGGER.error("[Backup] RP-Daten konnten nicht neu geladen werden: {}",
+                        e.toString());
+            }
+        }
+        return restored;
     }
 
     public static OttoExtraConfig.RpNames config() {
@@ -234,6 +348,29 @@ public final class RpNamesServices {
                 && profile.source != RpNameSource.API_IMPORTED;
     }
 
+    /**
+     * Whether a nametag may show the profile's RP identity. A nametag never shows more than chat
+     * and tab list ({@link #isKnownForDisplay}); in addition, players known only from the public
+     * API stay unknown on nametags unless {@code showApiNames} is enabled. Meeting a player
+     * (server player GUI import, manual entry or chat learning) replaces the API state, so the
+     * name then shows everywhere.
+     */
+    public static boolean isKnownForNametag(LocalRpProfile profile, boolean showApiNames) {
+        if (!isKnownForDisplay(profile)) {
+            return false;
+        }
+        if (isLocalPlayer(profile)) {
+            return true;
+        }
+        boolean apiOnly = profile.knowledgeState == KnowledgeState.API_IMPORTED
+                || profile.source == RpNameSource.API_IMPORTED;
+        return !apiOnly || showApiNames;
+    }
+
+    public static boolean isKnownForNametag(LocalRpProfile profile) {
+        return isKnownForNametag(profile, false);
+    }
+
     public static java.util.Optional<String> knownRpNameForDisplay(String accountName) {
         LocalRpIdentityStore currentStore = store;
         if (!isActive() || currentStore == null
@@ -241,8 +378,209 @@ public final class RpNamesServices {
             return java.util.Optional.empty();
         }
 
-        LocalRpProfile profile = currentStore.findByName(accountName).orElse(null);
+        LocalRpProfile profile = displayProfile(null, accountName).orElse(null);
         return localRpNameForLeader(profile);
+    }
+
+    /**
+     * Anzeigeprofil mit Schutz gegen Proxy-/Offline-UUIDs des eigenen Spielers.
+     * Der echte Account kann serverseitig eine zweite UUID bekommen; dann darf
+     * ein neuer "Unbekannt"-Datensatz das vorhandene eigene RP-Profil nicht verdecken.
+     */
+    public static java.util.Optional<LocalRpProfile> displayProfile(
+            String uuid, String accountName) {
+        LocalRpIdentityStore currentStore = store;
+        if (currentStore == null) {
+            return java.util.Optional.empty();
+        }
+        LocalRpProfile resolved = currentStore.find(uuid, accountName).orElse(null);
+        if (resolved != null && resolved.hasRpName()) {
+            return java.util.Optional.ofNullable(resolved);
+        }
+
+        LocalRpProfile activeAlias = preferKnownActiveAlias(
+                accountName, uuid == null || uuid.isBlank()
+                        ? (resolved == null ? null : resolved.uuid) : uuid, resolved, currentStore.all(),
+                activeTablistUuids(accountName));
+        if (activeAlias != null && activeAlias.hasRpName()) {
+            return java.util.Optional.of(activeAlias);
+        }
+        if (!isLocalAccount(accountName)) {
+            return java.util.Optional.ofNullable(resolved);
+        }
+
+        LocalRpProfile cached = cachedLocalProfile;
+        if (cached != null && cached.hasRpName() && cachedLocalAccount != null
+                && cachedLocalAccount.equalsIgnoreCase(accountName)
+                && accountName.equalsIgnoreCase(cached.accountName)
+                && currentStore.find(cached.uuid, cached.accountName).orElse(null) == cached) {
+            return java.util.Optional.of(cached);
+        }
+        LocalRpProfile preferred = preferKnownLocalProfile(
+                accountName, resolved, currentStore.all());
+        if (preferred != null && preferred.hasRpName()) {
+            cachedLocalAccount = accountName;
+            cachedLocalProfile = preferred;
+        }
+        return java.util.Optional.ofNullable(preferred);
+    }
+
+    /** Erkennt gleichzeitig sichtbare Liege-/Pose-Proxies desselben Accounts. */
+    static LocalRpProfile preferKnownActiveAlias(
+            String accountName, String requestedUuid, LocalRpProfile resolved,
+            java.util.Collection<LocalRpProfile> profiles,
+            java.util.Collection<String> activeUuids) {
+        if (resolved != null && resolved.hasRpName()) {
+            return resolved;
+        }
+        if (accountName == null || accountName.isBlank()
+                || requestedUuid == null || requestedUuid.isBlank()
+                || profiles == null || activeUuids == null
+                || activeUuids.stream().noneMatch(requestedUuid::equalsIgnoreCase)) {
+            return resolved;
+        }
+
+        LocalRpProfile best = resolved;
+        for (LocalRpProfile candidate : profiles) {
+            if (candidate == null || candidate.accountName == null
+                    || !accountName.equalsIgnoreCase(candidate.accountName)
+                    || candidate.uuid == null || candidate.uuid.isBlank()
+                    || requestedUuid.equalsIgnoreCase(candidate.uuid)
+                    || !candidate.hasRpName()
+                    || activeUuids.stream().noneMatch(candidate.uuid::equalsIgnoreCase)) {
+                continue;
+            }
+            if (best == null || !best.hasRpName()
+                    || localProfileStrength(candidate) > localProfileStrength(best)
+                    || localProfileStrength(candidate) == localProfileStrength(best)
+                    && candidate.lastUpdatedAt > best.lastUpdatedAt) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    static java.util.Optional<LocalRpProfile> concurrentTablistAlias(
+            String uuid, String accountName) {
+        LocalRpIdentityStore currentStore = store;
+        if (currentStore == null) {
+            return java.util.Optional.empty();
+        }
+        LocalRpProfile resolved = currentStore.find(uuid, accountName).orElse(null);
+        LocalRpProfile preferred = preferKnownActiveAlias(
+                accountName, uuid, resolved, currentStore.all(),
+                activeTablistUuids(accountName));
+        return preferred != null && preferred != resolved && preferred.hasRpName()
+                ? java.util.Optional.of(preferred) : java.util.Optional.empty();
+    }
+
+    private static java.util.List<String> activeTablistUuids(String accountName) {
+        if (accountName == null || accountName.isBlank()) {
+            return java.util.List.of();
+        }
+        long now = System.nanoTime();
+        if (tablistIdentityCacheAt == 0L
+                || now - tablistIdentityCacheAt > 250_000_000L) {
+            refreshTablistIdentityCache(now);
+        }
+        return tablistIdentityCache.getOrDefault(
+                accountName.toLowerCase(java.util.Locale.ROOT), java.util.List.of());
+    }
+
+    private static synchronized void refreshTablistIdentityCache(long now) {
+        if (tablistIdentityCacheAt != 0L
+                && now - tablistIdentityCacheAt <= 250_000_000L) {
+            return;
+        }
+        net.minecraft.client.MinecraftClient client =
+                net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.getNetworkHandler() == null) {
+            tablistIdentityCache = java.util.Map.of();
+            tablistIdentityCacheAt = now;
+            return;
+        }
+        java.util.Map<String, java.util.List<String>> identities =
+                new java.util.HashMap<>();
+        for (var entry : client.getNetworkHandler().getPlayerList()) {
+            var profile = entry.getProfile();
+            if (profile == null || profile.name() == null || profile.name().isBlank()
+                    || profile.id() == null) {
+                continue;
+            }
+            identities.computeIfAbsent(
+                            profile.name().toLowerCase(java.util.Locale.ROOT),
+                            ignored -> new java.util.ArrayList<>())
+                    .add(profile.id().toString());
+        }
+        identities.replaceAll((ignored, uuids) -> uuids.stream().distinct().toList());
+        tablistIdentityCache = java.util.Map.copyOf(identities);
+        tablistIdentityCacheAt = now;
+    }
+
+    static LocalRpProfile preferKnownLocalProfile(
+            String accountName, LocalRpProfile resolved,
+            java.util.Collection<LocalRpProfile> profiles) {
+        LocalRpProfile best = resolved;
+        if (accountName == null || accountName.isBlank() || profiles == null) {
+            return best;
+        }
+        for (LocalRpProfile candidate : profiles) {
+            if (candidate == null || candidate.accountName == null
+                    || !accountName.equalsIgnoreCase(candidate.accountName)
+                    || !candidate.hasRpName()) {
+                continue;
+            }
+            if (best == null || !best.hasRpName()
+                    || localProfileStrength(candidate) > localProfileStrength(best)
+                    || localProfileStrength(candidate) == localProfileStrength(best)
+                    && candidate.lastUpdatedAt > best.lastUpdatedAt) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private static int localProfileStrength(LocalRpProfile profile) {
+        if (profile == null || !profile.hasRpName()) return 0;
+        if (profile.locked || profile.knowledgeState == KnowledgeState.MANUAL_LOCKED) return 3;
+        return profile.source == RpNameSource.API_IMPORTED ? 1 : 2;
+    }
+
+    private static boolean isLocalAccount(String accountName) {
+        if (accountName == null || accountName.isBlank()) return false;
+        try {
+            net.minecraft.client.MinecraftClient client =
+                    net.minecraft.client.MinecraftClient.getInstance();
+            if (client == null) return false;
+            if (client.player != null && client.player.getGameProfile() != null
+                    && accountName.equalsIgnoreCase(client.player.getGameProfile().name())) {
+                return true;
+            }
+            return client.getSession() != null
+                    && accountName.equalsIgnoreCase(client.getSession().getUsername());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Alle lokal/API-bekannten Identitaetsbestandteile fuer Uebersetzungsfilter. */
+    public static java.util.Set<String> translationProtectedNames() {
+        LocalRpIdentityStore currentStore = store;
+        if (currentStore == null) return java.util.Set.of();
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (LocalRpProfile profile : currentStore.all()) {
+            addTranslationName(names, profile.accountName);
+            if (profile.hasRpName()) addTranslationName(names, profile.rpName);
+        }
+        return java.util.Set.copyOf(names);
+    }
+
+    private static void addTranslationName(java.util.Set<String> names, String value) {
+        if (value == null) return;
+        String clean = value.trim();
+        if (clean.length() >= 2 && !LocalRpProfile.UNKNOWN_NAME.equalsIgnoreCase(clean)) {
+            names.add(clean);
+        }
     }
 
     /**
@@ -306,6 +644,19 @@ public final class RpNamesServices {
         return isActive() && config.proactiveMeet;
     }
 
+    static void setChatMeetHandler(java.util.function.BiConsumer<net.minecraft.client.gui.screen.Screen, LocalRpProfile> handler) {
+        chatMeetHandler = handler;
+    }
+
+    public static boolean meetFromChat(net.minecraft.client.gui.screen.Screen parent, String account) {
+        var handler = chatMeetHandler;
+        if (!proactiveMeetEnabled() || handler == null || store == null) return false;
+        LocalRpProfile profile = displayProfile(null, account).orElse(null);
+        if (profile == null || isKnownForDisplay(profile)) return false;
+        handler.accept(parent, profile);
+        return true;
+    }
+
     private static final java.util.Set<String> pendingMeet =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -318,6 +669,10 @@ public final class RpNamesServices {
     }
 
     public static boolean isPendingMeet(String account) {
+        return isPendingMeet(account, null);
+    }
+
+    public static boolean isPendingMeet(String account, String uuid) {
         if (account == null
                 || store == null
                 || !pendingMeet.contains(
@@ -327,7 +682,7 @@ public final class RpNamesServices {
         }
 
         LocalRpProfile profile =
-                store.findByName(account).orElse(null);
+                displayProfile(uuid, account).orElse(null);
 
         return profile == null || !isKnownForDisplay(profile);
     }
@@ -353,7 +708,7 @@ public final class RpNamesServices {
         }
 
         boolean hasName =
-                rpName != null && !rpName.isBlank();
+                LocalRpProfile.isKnownRpName(rpName);
 
         boolean hasTitle =
                 title != null && !title.isBlank();
@@ -499,7 +854,7 @@ public final class RpNamesServices {
         var client =
                 net.minecraft.client.MinecraftClient.getInstance();
 
-        if (client.getNetworkHandler() == null) {
+        if (client == null || client.getNetworkHandler() == null) {
             return null;
         }
 
@@ -626,10 +981,13 @@ public final class RpNamesServices {
                 : unknownDisplay(accountName);
     }
 
+    /** Nametags always show the placeholder for unknown players; the account goes on its own line. */
     public static String unknownNametagDisplay(String accountName) {
-        return proactiveMeetEnabled()
-                ? unknownPlaceholder()
-                : unknownDisplay(accountName);
+        return unknownPlaceholder();
+    }
+
+    public static boolean unknownNametagAccountLineEnabled() {
+        return config != null && config.unknownShowAccount;
     }
 
     public static boolean unknownShowsAccount() {
@@ -647,6 +1005,18 @@ public final class RpNamesServices {
     private static HoverIdentityParser.ParsedIdentity speakerIdentity(
             java.util.List<HoverIdentityParser.ParsedIdentity> identities,
             String plain
+    ) {
+        return speakerIdentity(identities, plain, true);
+    }
+
+    /**
+     * @param fallbackToFirst Anzeige darf bei mehreren Treffern ohne Zonenbezug auf den
+     *                        ersten Hover zurueckfallen; Lernen und Upload nie.
+     */
+    private static HoverIdentityParser.ParsedIdentity speakerIdentity(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            String plain,
+            boolean fallbackToFirst
     ) {
         if (identities == null || identities.isEmpty()) {
             return null;
@@ -695,7 +1065,7 @@ public final class RpNamesServices {
             }
         }
 
-        return identities.get(0);
+        return fallbackToFirst ? identities.get(0) : null;
     }
 
     private static boolean isApiUploadChannel(
@@ -798,6 +1168,20 @@ public final class RpNamesServices {
         java.util.LinkedHashSet<String> titleCandidates =
                 new java.util.LinkedHashSet<>();
 
+        // The small title groups omit many titles visible in chat, e.g. Prior and Pilger.
+        // Match the longest complete prefix from the full catalog, including server aliases.
+        var currentCatalog = catalog;
+        if (currentCatalog != null) {
+            for (int end = visible.lastIndexOf(' ', Math.min(visible.length(), 64)); end > 0;
+                 end = visible.lastIndexOf(' ', end - 1)) {
+                String prefix = visible.substring(0, end);
+                if (currentCatalog.find(prefix).isPresent()) {
+                    titleCandidates.add(prefix);
+                    break;
+                }
+            }
+        }
+
         if (profile != null && profile.hasTitle()) {
             titleCandidates.add(profile.title.trim());
         }
@@ -816,9 +1200,8 @@ public final class RpNamesServices {
 
         for (String title : titleCandidates) {
             String stripped = stripTitlePrefix(visible, title);
-            if (stripped != null
-                    && !stripped.equalsIgnoreCase(account)) {
-                return stripped;
+            if (stripped != null) {
+                return stripped.equalsIgnoreCase(account) ? null : stripped;
             }
         }
 
@@ -834,6 +1217,15 @@ public final class RpNamesServices {
     }
 
     private static VisibleChatSpeaker speakerFromVisibleChat(String plain) {
+        return speakerFromVisibleChat(plain, null);
+    }
+
+    /**
+     * @param componentAccount Account aus der Kopf-Komponente der Nachricht;
+     *                         hat Vorrang vor dem Klartext-Token "[Name head]".
+     */
+    private static VisibleChatSpeaker speakerFromVisibleChat(String plain,
+                                                             String componentAccount) {
         if (plain == null || store == null) {
             return null;
         }
@@ -848,7 +1240,9 @@ public final class RpNamesServices {
             return null;
         }
 
-        String account = accountFromHeadToken(zone);
+        String account = componentAccount != null && !componentAccount.isBlank()
+                ? componentAccount
+                : accountFromHeadToken(zone);
         LocalRpProfile profile = account == null
                 ? findProfileByAnyName(visible)
                 : store.findByName(account).orElse(null);
@@ -861,7 +1255,8 @@ public final class RpNamesServices {
             return null;
         }
 
-        String rpName = rpNameFromVisibleSpeaker(visible, account, profile);
+        String rpName = RpIdentityText.sanitizeOrNull(
+                rpNameFromVisibleSpeaker(visible, account, profile));
         if (rpName == null || rpName.isBlank()) {
             return null;
         }
@@ -871,7 +1266,15 @@ public final class RpNamesServices {
             uuid = profile.uuid;
         }
 
-        return new VisibleChatSpeaker(account, uuid, rpName);
+        String title = null;
+        if (endsWithName(visible, rpName) && visible.length() > rpName.length()) {
+            String prefix = visible.substring(0, visible.length() - rpName.length()).trim();
+            if ((catalog != null && catalog.find(prefix).isPresent())
+                    || (titles != null && titles.find(prefix).isPresent())) {
+                title = prefix;
+            }
+        }
+        return new VisibleChatSpeaker(account, uuid, rpName, title);
     }
 
     /**
@@ -907,7 +1310,10 @@ public final class RpNamesServices {
                     hoverParser.parseMessage(message, channel.isRpSpeak());
             HoverIdentityParser.ParsedIdentity speaker = speakerIdentity(identities, plain);
 
-            String forcedAccount = speaker != null ? speaker.accountName() : speakerAccount(plain);
+            String forcedAccount = ChatSpeakerClassifier.speakerComponentAccount(message);
+            if (forcedAccount == null) {
+                forcedAccount = speaker != null ? speaker.accountName() : speakerAccount(plain);
+            }
             if (forcedAccount == null) {
                 VisibleChatSpeaker visible = speakerFromVisibleChat(plain);
                 forcedAccount = visible != null ? visible.accountName() : null;
@@ -928,6 +1334,103 @@ public final class RpNamesServices {
         }
         return rewriter.rewrite(message, config, forcedAccount);
     }
+
+    /**
+     * Verwirft Hover-Identitäten aus RP-Sprechkanälen, deren Account nicht zur
+     * Kopf-Komponente des Sprechers passt. Schützt vor Hovertexten wie
+     * "Spielerprofil", deren letztes Wort sonst als Account gelesen würde.
+     */
+    static java.util.List<HoverIdentityParser.ParsedIdentity> trustedIdentities(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            OttoChatChannel channel,
+            String componentSpeakerAccount) {
+        if (identities == null || identities.isEmpty()
+                || channel == null || !channel.isRpSpeak()
+                || componentSpeakerAccount == null || componentSpeakerAccount.isBlank()) {
+            return identities;
+        }
+        java.util.List<HoverIdentityParser.ParsedIdentity> out =
+                new java.util.ArrayList<>(identities.size());
+        for (HoverIdentityParser.ParsedIdentity identity : identities) {
+            if (identity.accountName() != null
+                    && identity.accountName().equalsIgnoreCase(componentSpeakerAccount)) {
+                out.add(identity);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Wahr, wenn sich der Sprecherbereich nicht eindeutig vom Nachrichtentext trennen
+     * laesst: Doppelpunkt ohne folgendes Leerzeichen vor dem Trenner, "::" am Trenner,
+     * ungeschlossene oder ueberzaehlige Klammern im Bereich, oder gar kein Trenner.
+     * Nur Anzeige darf dann weiterlaufen; Lernen und Upload werden uebersprungen.
+     */
+    static boolean speakerZoneAmbiguous(String plain) {
+        if (plain == null) {
+            return true;
+        }
+        int bracket = plain.indexOf(']');
+        if (bracket < 0) {
+            return true;
+        }
+        int separator = chatSeparatorColon(plain, bracket + 1);
+        if (separator <= bracket) {
+            return true;
+        }
+        int depth = 0;
+        for (int i = bracket + 1; i < separator; i++) {
+            char character = plain.charAt(i);
+            if (character == '[') {
+                depth++;
+            } else if (character == ']') {
+                if (depth == 0) {
+                    return true;
+                }
+                depth--;
+            } else if (character == ':' && depth == 0) {
+                return true;
+            }
+        }
+        return depth != 0
+                || (separator + 1 < plain.length() && plain.charAt(separator + 1) == ':');
+    }
+
+    /**
+     * Hover-Identitaeten, die gelernt oder hochgeladen werden duerfen: nur die mit dem
+     * Account der strukturierten Kopf-Komponente. Ohne diesen Account bleibt die Liste leer.
+     * Namen und Titel werden dabei bereinigt.
+     */
+    static java.util.List<HoverIdentityParser.ParsedIdentity> learnableIdentities(
+            java.util.List<HoverIdentityParser.ParsedIdentity> identities,
+            String structuredAccount) {
+        if (identities == null || identities.isEmpty()
+                || structuredAccount == null || structuredAccount.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<HoverIdentityParser.ParsedIdentity> out = new java.util.ArrayList<>(2);
+        for (HoverIdentityParser.ParsedIdentity identity : identities) {
+            if (identity.accountName() == null
+                    || !identity.accountName().equalsIgnoreCase(structuredAccount)) {
+                continue;
+            }
+            out.add(new HoverIdentityParser.ParsedIdentity(
+                    identity.accountName(),
+                    RpIdentityText.sanitizeOrNull(identity.rpName()),
+                    RpIdentityText.sanitizeOrNull(identity.title()),
+                    identity.titleGroup()));
+        }
+        return out;
+    }
+
+    /** Test-Naht fuer den Upload; Standard ist der echte Upload-Dienst. */
+    @FunctionalInterface
+    interface ObservedUploader {
+        void upload(String account, String uuid, String rpName);
+    }
+
+    private static volatile ObservedUploader observedUploader =
+            de.ottoextra.rpnames.upload.RpNameUploadService::uploadObservedIdentity;
 
     public static Text processChatMessage(Text message) {
         de.ottoextra.rpnames.chat.HoverDebug.dump(message);
@@ -958,10 +1461,29 @@ public final class RpNamesServices {
             de.ottoextra.rpnames.chat.HoverDebug
                     .logParsed(identities);
 
+            String componentSpeakerAccount =
+                    ChatSpeakerClassifier.speakerComponentAccount(message);
+
+            /*
+             * Lernen und Upload nur mit dem Account aus der strukturierten Kopf-Komponente
+             * und nur bei eindeutigem Sprecherbereich. Klartext-Token, Namenssuche im Store
+             * und Hover mit fremdem Account bleiben der Anzeige vorbehalten.
+             */
+            String learnAccount = componentSpeakerAccount != null
+                    && !componentSpeakerAccount.isBlank()
+                    && !speakerZoneAmbiguous(plain)
+                    ? componentSpeakerAccount
+                    : null;
+            java.util.List<HoverIdentityParser.ParsedIdentity> learnIdentities =
+                    learnableIdentities(identities, learnAccount);
+
+            identities = trustedIdentities(
+                    identities, channel, componentSpeakerAccount);
+
             boolean markedMeetSpeaker = false;
 
             for (HoverIdentityParser.ParsedIdentity identity
-                    : identities) {
+                    : learnIdentities) {
 
                 store.updateImportedIdentityIfChanged(
                         identity.accountName(),
@@ -980,7 +1502,20 @@ public final class RpNamesServices {
                     );
                 }
 
-                if (meet) {
+                store.updateTitleIfChanged(
+                        identity.accountName(),
+                        null,
+                        identity.title()
+                );
+            }
+
+            /*
+             * Kennenlernen (gesehen, Vorschlag, im RP-Chat gehoert) schreibt keinen
+             * RP-Namen fest und laeuft deshalb weiter ueber alle vertrauenswuerdigen
+             * Hover, auch ohne strukturierte Kopf-Komponente.
+             */
+            if (meet) {
+                for (HoverIdentityParser.ParsedIdentity identity : identities) {
                     store.ensureSeen(
                             identity.accountName(),
                             null,
@@ -1001,86 +1536,98 @@ public final class RpNamesServices {
                         markedMeetSpeaker = true;
                     }
                 }
-
-                store.updateTitleIfChanged(
-                        identity.accountName(),
-                        null,
-                        identity.title()
-                );
             }
 
             if (meet
                     && channel.isRpSpeak()
                     && !markedMeetSpeaker) {
                 markHeardInRpChat(
-                        speakerAccount(plain)
+                        componentSpeakerAccount != null
+                                ? componentSpeakerAccount
+                                : speakerAccount(plain)
                 );
             }
 
             HoverIdentityParser.ParsedIdentity speakerIdentity =
                     speakerIdentity(identities, plain);
+            HoverIdentityParser.ParsedIdentity learnSpeaker =
+                    speakerIdentity(learnIdentities, plain, false);
 
-            String forcedSpeakerAccount =
-                    speakerIdentity != null
-                            ? speakerIdentity.accountName()
-                            : null;
+            String forcedSpeakerAccount = componentSpeakerAccount;
+            if (forcedSpeakerAccount == null && speakerIdentity != null) {
+                forcedSpeakerAccount = speakerIdentity.accountName();
+            }
+
+            boolean learnOrUpload = learn || isApiUploadChannel(channel);
 
             /*
-             * RP-Namen aus allen echten Spieler-Chats außer OOC und
-             * Offtopic an die API übertragen. Systemmeldungen und
-             * unbekannte Chatformate sind ausgeschlossen.
+             * Ohne verwertbaren Hover den Sprecher aus der Kopf-Komponente und dem
+             * sichtbaren Sprecherbereich ableiten. Gelernt wird nur in RP-Kanaelen;
+             * der Upload bleibt unten auf Upload-Kanaele begrenzt.
              */
-            if (isApiUploadChannel(channel)) {
+            VisibleChatSpeaker visibleSpeaker = learnSpeaker == null
+                    && learnAccount != null && learnOrUpload
+                    ? speakerFromVisibleChat(plain, learnAccount)
+                    : null;
 
-                if (speakerIdentity != null
-                        && speakerIdentity.rpName() != null
-                        && !speakerIdentity.rpName().isBlank()) {
+            if (forcedSpeakerAccount == null && learnOrUpload) {
+                // Reine Anzeige: Klartext-Token und Profilsuche duerfen den Sprecher nur faerben.
+                VisibleChatSpeaker displayOnly = speakerFromVisibleChat(plain, null);
+                if (displayOnly != null) {
+                    forcedSpeakerAccount = displayOnly.accountName();
+                }
+            }
+
+            if (!learn && visibleSpeaker != null && visibleSpeaker.title() != null) {
+                store.updateTitleIfChanged(visibleSpeaker.accountName(), visibleSpeaker.uuid(), visibleSpeaker.title());
+            }
+            if (learn && visibleSpeaker != null) {
+                store.learnIdentity(
+                        visibleSpeaker.accountName(),
+                        visibleSpeaker.rpName(),
+                        visibleSpeaker.title(),
+                        null,
+                        RpNameSource.LEARNED_FROM_CHAT
+                );
+            }
+
+            /*
+             * RP-Namen aus echten Spieler-Chats ausser OOC und Offtopic an die
+             * API uebertragen, aber nur fuer den strukturierten Sprecher-Account.
+             */
+            if (isApiUploadChannel(channel) && learnAccount != null) {
+
+                if (learnSpeaker != null
+                        && learnSpeaker.rpName() != null
+                        && !learnSpeaker.rpName().isBlank()) {
 
                     String targetUuid = onlineUuidForAccount(
-                            speakerIdentity.accountName());
+                            learnSpeaker.accountName());
 
                     if (targetUuid == null) {
                         targetUuid = store.findByName(
-                                        speakerIdentity.accountName())
+                                        learnSpeaker.accountName())
                                 .map(profile -> profile.uuid)
                                 .orElse(null);
                     }
 
-                    de.ottoextra.rpnames.upload.RpNameUploadService
-                            .uploadObservedIdentity(
-                                    speakerIdentity.accountName(),
-                                    targetUuid,
-                                    speakerIdentity.rpName()
-                            );
+                    observedUploader.upload(
+                            learnSpeaker.accountName(),
+                            targetUuid,
+                            learnSpeaker.rpName());
 
-                } else {
+                } else if (visibleSpeaker != null) {
+                    store.updateImportedIdentityIfChanged(
+                            visibleSpeaker.accountName(),
+                            visibleSpeaker.uuid(),
+                            visibleSpeaker.rpName(),
+                            visibleSpeaker.title()
+                    );
 
-                    /*
-                     * Fallback für Servernachrichten ohne verwertbaren Hover:
-                     * Der Account wird aus "[MinecraftName head]" und der
-                     * RP-Name aus dem sichtbaren Sprecherbereich gewonnen.
-                     * Das funktioniert für den eigenen und für fremde Spieler.
-                     */
-                    VisibleChatSpeaker visibleSpeaker =
-                            speakerFromVisibleChat(plain);
-
-                    if (visibleSpeaker != null) {
-                        forcedSpeakerAccount = visibleSpeaker.accountName();
-
-                        store.updateImportedIdentityIfChanged(
-                                visibleSpeaker.accountName(),
-                                visibleSpeaker.uuid(),
-                                visibleSpeaker.rpName(),
-                                serverTitleFor(visibleSpeaker.accountName())
-                        );
-
-                        de.ottoextra.rpnames.upload.RpNameUploadService
-                                .uploadObservedIdentity(
-                                        visibleSpeaker.accountName(),
-                                        visibleSpeaker.uuid(),
-                                        visibleSpeaker.rpName()
-                                );
-                    }
+                    observedUploader.upload(
+                            visibleSpeaker.accountName(),
+                            visibleSpeaker.uuid(),
+                            visibleSpeaker.rpName());
                 }
             }
 

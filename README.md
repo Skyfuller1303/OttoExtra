@@ -2,7 +2,7 @@
 
 Clientseitiger Fabric-Mod für das Mittelalter-Rollenspiel-Netzwerk **Ottonien**.
 
-OttoExtra bündelt mehrere Komfort- und Rollenspiel-Funktionen in einer zentralen Mod: RP-Namen, Chat-Kanäle, Karten-Overlay, Regionen-Einblendungen, Briefsystem, Resourcepack-Downloader, Importfunktionen und ein gemeinsames Einstellungs-GUI.
+OttoExtra bündelt mehrere Komfort- und Rollenspiel-Funktionen in einer zentralen Mod: RP-Namen, Chat-Kanäle, Karten-Overlay, Regionen-Einblendungen, Tierinfo, Briefsystem, Resourcepack-Downloader, Importfunktionen und ein gemeinsames Einstellungs-GUI.
 
 ## Projektstatus
 
@@ -18,26 +18,40 @@ Die Mod ist als clientseitige Community-Erweiterung für Ottonien gedacht und er
 | Fabric Loader | `>= 0.18.1` |
 | Fabric API | erforderlich |
 | Seite | clientseitig |
-| Version | `0.1.15.3` |
-| Server-Gate | Funktionen werden nur auf Ottonien aktiv |
-| Server-Interaktion | ausschließlich über normale Chat-Befehle und öffentliche APIs |
+| Version | `0.1.17` |
+| Server-Gate | Ottonien-spezifische Module sind kontextgebunden; optionale Webdienste brauchen eigene Freigabe |
+| Server-Interaktion | Spielinteraktionen, Chat-Befehle und nach Freigabe authentifizierte Webdienste |
 
 ## Features
 
 - Zentrales Einstellungs-GUI für alle Module
 - RP-Namen in Chat, Tabliste und Namensschildern
+- Überspringbare Erststart-Auswahl für Komfort, Ausgewogen oder Immersiv mit Einstellungsvorschau
 - Lokale Titel können den serverseitigen Titel in der Tabliste ersetzen, ohne das Lehenswappen zu entfernen
 - Lokales RP-Personenbuch mit Titel-, Farb-, Notiz- und Importverwaltung
 - Chat-Kanal-Umschaltung direkt am Chat-Eingabefeld
 - Regionen-Einblendung beim Betreten eines Lehens
+- Kompakte Tierinfo mit Geschlecht und Paarungsbereitschaft beim Anvisieren von Zuchttieren
 - Pergamentmodus, gemalte Übersichtskarte und anklickbare Lehen für Xaero's World Map und Minimap
 - Brief- und Verkündungseditor mit Seitenverwaltung, Formatierung und Vorschau
 - Nach dem Absenden startet der nächste neue Brief mit einer leeren Seite
 - Resourcepack-Downloader für das Ottonien-Resourcepack
+- Minecraft-/Discord-Konto direkt mit `/ottoextra verify` verknüpfen
+- Kontoübersicht mit Stand, Rang, Gefolge und Hellerbestand über `/ottoextra account`
+- Regenerierende Ressourcen erkennen, anzeigen und per `R` bestätigen
 - Import bestehender Daten aus OttoPlus/OttoTalk
 - Backup- und Recovery-Funktionen für wichtige lokale Daten
 
+## Hilfe und FAQ zu 0.18.0
+
+Was in 0.18.0 neu ist und wie du es nutzt (Werkstatt, Leiden und Zustände, HUD, Tiere und Höfe, Banner, integrierte Module), steht mit Bildern in der [Hilfe zu 0.18.0](docs/hilfe/0.18/README.md); häufige Fragen beantwortet die [FAQ](docs/hilfe/0.18/faq.md).
+
 ## Installation
+
+Die Release-JAR heißt **ottoextra-0.1.17.jar**. Downloads stehen unter
+[GitHub Releases](https://github.com/Skyfuller1303/OttoExtra/releases).
+Alle Änderungen seit 0.1.16.1 und bekannte Einschränkungen stehen in den
+[Release-Notizen zu 0.1.17](release-notes-0.1.17.md).
 
 1. Fabric Loader für Minecraft `1.21.11` installieren.
 2. Fabric API in den `mods`-Ordner legen.
@@ -63,6 +77,17 @@ Geplant beziehungsweise enthalten:
 - übersichtliche Gruppierung pro Funktionsbereich
 
 ## Diagnose-Logs
+
+Das zusätzliche **Chatprotokoll** ist standardmäßig aus; alte ungeklärte
+`true`-Werte werden zurückgesetzt. Aktivieren unter **Tweaks → Basis** erklärt
+Inhalt und Serverumfang. Es schreibt Originalnachrichten einschließlich
+unterdrückter Antworten lokal nach `logs/chat/`; Minecrafts Logs bleiben separat.
+[Chatlog und Grenzen](docs/chat-log.md) · [Lokale Daten: Liste, Export, Löschen](docs/lokale-daten.md).
+
+Downloads und Webdienste benötigen getrennte Freigaben. Deaktivierte Packs bleiben
+deaktiviert. Vote-Erinnerungen öffnen vor Browser/Clipboard einen Bestätigungsdialog.
+Low-Health ist standardmäßig aus und bietet reduzierte Effekte; zusätzliche
+Tier-Umrisse sind bis zur geklärten Serverfreigabe gesperrt.
 
 OttoExtra-Diagnosen sind nach jedem Start deaktiviert. Bei Bedarf lassen sie sich
 für die laufende Sitzung einschalten:
@@ -125,6 +150,9 @@ Kategorien können unter anderem sein:
 - Spielernamen
 
 Beim Vergeben eines Titels kann die Titelfarbe automatisch aus dem Katalog übernommen werden.
+Unter RP-Namen → Basis → Farben lässt sich die Adelsfarbe für andere Titel optional
+einschalten. Standardmäßig bestimmt der angezeigte Titel seine Farbe; feste
+Rangfarben behalten Vorrang. Details: [Titelfarben](docs/title-colors.md).
 
 ## RP-Personenbuch
 
@@ -215,6 +243,16 @@ Optionen:
 - Live-Vorschau im Einstellungsmenü
 - anpassbare Farben, Abstände und Schriftgrößen
 
+## OttoExtra Resources
+
+`/ottoextra resources` öffnet Ressourcenliste und Manager-Erfassung. Die Mod lädt nur
+freigegebene Ressourcen in 192 Blöcken Umgebung, prüft POINT-/CUBOID-Zonen lokal und
+meldet eine Nutzung erst nach Bestätigung. Alternativen: `/ores confirm`,
+`/ottoextra resources status` und `/ottoextra resources sync`.
+
+Manager setzen für einen Bereich `/ottoextra resources pos1` und `pos2`. Cooldowns und
+Regenerationsstufen werden ausschließlich durch die OttoExtra-API berechnet.
+
 ## Karte
 
 OttoExtra integriert Ottonien-Daten in Xaero's World Map und Xaero's Minimap.
@@ -291,6 +329,8 @@ Bei Verkündungen soll besonders darauf geachtet werden, dass Minecraft-Seiten s
 ## Resourcepack-Downloader
 
 OttoExtra kann das Ottonien-Server-Resourcepack automatisch herunterladen und aktivieren.
+Vor dem ersten Download fragt ein verpflichtender Erststart-Assistent ausdrücklich
+nach Erlaubnis. Ohne Zustimmung findet kein Resourcepack-Download statt.
 
 Optionen:
 
@@ -298,6 +338,35 @@ Optionen:
 - automatische Aktivierung
 - manuelles Deaktivieren respektieren
 - erneute Prüfung bei Änderungen
+
+## Datenschutz und Netzwerkzugriffe
+
+Vor dem ersten Hauptmenü erklärt OttoExtra optionale Netzwerkfunktionen getrennt.
+Keine Erlaubnis ist vorausgewählt; alle Entscheidungen können später in den
+Datenschutz-Einstellungen widerrufen werden.
+
+- Automatische Resourcepack-Downloads von GitHub
+- Skin- und Regionsbanner-Downloads mit lokalem PNG-Cache
+- Versionsprüfung über die GitHub-API; Mod-Dateien werden nicht automatisch aktualisiert
+- Optionales Teilen beobachteter RP-Namen mit `api.ottoextra.dev`
+
+Beim Teilen beobachteter RP-Namen werden der eigene Minecraft-Accountname oder die
+eigene UUID sowie RP-Name, Accountname und gegebenenfalls UUID des beobachteten
+Spielers übertragen. Ohne Zustimmung bleiben beobachtete Namen lokal. Konto-
+Verknüpfung und Kontoübersicht kontaktieren `ottoextra.dev` erst nach einem
+ausdrücklichen Spielerbefehl.
+
+## English summary
+
+OttoExtra is a client-side Fabric mod for the German-language Ottonien role-play
+server. It adds RP names, chat controls, map and region overlays, letter tools,
+local backups, and an optional Ottonien resource-pack updater.
+
+Before the first main menu, a guided consent screen asks separately about
+automatic resource-pack downloads, external skin and banner downloads, GitHub
+version checks, and sharing observed RP names with `api.ottoextra.dev`. Nothing
+is preselected. All permissions can be declined or revoked later in Privacy
+settings. The mod never downloads or replaces its own JAR.
 
 ## Import aus OttoPlus
 

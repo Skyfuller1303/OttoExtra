@@ -5,6 +5,7 @@ import net.minecraft.text.HoverEvent;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import net.minecraft.text.TextColor;
+import net.minecraft.text.TranslatableTextContent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,12 +42,20 @@ public final class HoverIdentityParser {
     private void walk(Text node, List<ParsedIdentity> out, boolean hoverHasAccount) {
         Style style = node.getStyle();
         if (style != null && style.getHoverEvent() instanceof HoverEvent.ShowText shown) {
-            String visible = plainOwnText(node).trim();
+            String visible = stripSpeakerSeparator(plainOwnText(node));
             if (!visible.isEmpty() && visible.length() <= 48) {
                 Optional<ParsedIdentity> id = hoverHasAccount
                         ? parseHoverWithAccount(visible, shown.value())
                         : parseHover(visible, shown.value());
                 id.ifPresent(out::add);
+            }
+        }
+        if (node.getContent() instanceof TranslatableTextContent translated) {
+            // Server wraps chat lines in "%s" translations; their arguments hold the name nodes.
+            for (Object argument : translated.getArgs()) {
+                if (argument instanceof Text text) {
+                    walk(text, out, hoverHasAccount);
+                }
             }
         }
         for (Text sibling : node.getSiblings()) {
@@ -100,6 +109,16 @@ public final class HoverIdentityParser {
         return text.length() > prefix.length()
                 && text.regionMatches(true, 0, prefix, 0, prefix.length())
                 && text.charAt(prefix.length()) == ' ';
+    }
+
+    /** Removes the chat separator when the server styles "Name: " as one node. */
+    static String stripSpeakerSeparator(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        // Nur den einen Trenner entfernen; weitere Doppelpunkte gehoeren zum Namen.
+        if (trimmed.endsWith(":")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     private static String plainOwnText(Text node) {

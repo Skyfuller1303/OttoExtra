@@ -109,7 +109,9 @@ public final class InspectMode {
         KeyBindingHelper.registerKeyBinding(inspectKey);
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> update(client, config));
-        HudRenderCallback.EVENT.register((context, tickCounter) -> render(context, config));
+        HudRenderCallback.EVENT.register((context, tickCounter) -> {
+            if (!de.ottoextra.map.WorldMapOpenAnimation.hidesHudOverlays()) render(context, config);
+        });
     }
 
     private static void update(MinecraftClient client, OttoExtraConfig.RpNames config) {
@@ -237,9 +239,7 @@ public final class InspectMode {
     private static InspectionTarget playerTarget(PlayerEntity player, OttoExtraConfig.RpNames config) {
         String account = player.getGameProfile().name();
         String uuid = player.getUuidAsString();
-        LocalRpProfile profile = RpNamesServices.store() == null
-                ? null
-                : RpNamesServices.store().find(uuid, account).orElse(null);
+        LocalRpProfile profile = RpNamesServices.displayProfile(uuid, account).orElse(null);
         boolean known = profile != null && RpNamesServices.isKnownForDisplay(profile);
 
         List<Text> lines = new ArrayList<>();

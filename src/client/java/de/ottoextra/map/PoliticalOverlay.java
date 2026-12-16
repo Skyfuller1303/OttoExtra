@@ -94,7 +94,11 @@ public final class PoliticalOverlay {
         }
         clickedPoly = poly;
         clickTime = System.currentTimeMillis();
-        XaeroMapBridge.setCamera(screen, poly.centroidX(), poly.centroidZ());
+        XaeroMapBridge.focusSmoothly(screen, poly.centroidX(), poly.centroidZ());
+        RegionDataService data = RegionsServices.data();
+        if (data != null) {
+            data.prefetchRegion(poly.key());
+        }
         return true;
     }
 
@@ -179,7 +183,7 @@ public final class PoliticalOverlay {
 
     public static void invalidateGroups() {
         groupsBuiltAt = 0;
-        TRI_CACHE.clear();
+        // The polygon geometry is immutable. New names, owners or colors do not change triangles.
     }
 
     private static Integer parseHex(String hex) {
@@ -398,10 +402,8 @@ public final class PoliticalOverlay {
 
     private static void refreshGroupsIfStale() {
         long now = System.currentTimeMillis();
-        if (now - groupsBuiltAt < GROUPS_TTL_MS && !tintByPolyKey.isEmpty()) {
-            return;
-        }
-        groupsBuiltAt = now;
+        // An empty result is valid before bootstrap or when offline. A data change invalidates it.
+        if (!LehenPolygonStore.isLoaded() || now - groupsBuiltAt < GROUPS_TTL_MS) return;
         RegionDataService data = RegionsServices.data();
         if (data == null) {
             return;
@@ -569,6 +571,7 @@ public final class PoliticalOverlay {
         groupNameByPoly = Map.copyOf(names);
         verbandNameByPoly = Map.copyOf(verbandNames);
         groupLabels = buildGroupLabels(groupOfPoly, metaOfGroup);
+        groupsBuiltAt = now;
     }
 
     record GroupMeta(String displayName, FactionRecord rootFaction,

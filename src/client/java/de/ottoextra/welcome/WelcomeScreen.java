@@ -1,67 +1,156 @@
 package de.ottoextra.welcome;
 
-import de.ottoextra.OttoExtra;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.text.OrderedText;
+import net.minecraft.client.gui.tooltip.Tooltip;
+import net.minecraft.client.gui.widget.ScrollableTextWidget;
 import net.minecraft.text.Text;
-import net.minecraft.util.Util;
 
-import java.net.URI;
-import java.util.List;
-
-/** Einmaliger Begruessungsbildschirm beim ersten Start von OttoExtra. */
+/**
+ * Einwilligungsassistent. Jede neue Online-Entscheidung beginnt bei
+ * "nicht erlaubt"; das Abschließen ist auch ohne Zustimmung möglich.
+ */
 public final class WelcomeScreen extends Screen {
 
-    private static final String REPOSITORY_URL =
-            "https://github.com/Skyfuller1303/OttoExtra";
-
-    private static final int MAX_PANEL_WIDTH = 430;
-    private static final int PANEL_HEIGHT = 236;
+    private static final int MAX_PANEL_WIDTH = 560;
+    private static final int PANEL_HEIGHT = 326;
+    private static final int LAST_PAGE = 5;
 
     private final Screen parent;
-    private Text status;
+    private final Runnable backToIntro;
+    private int page;
+    private boolean resourcePacks;
+    private boolean externalImages;
+    private boolean updateChecks;
+    private boolean communityRpNameUploads;
+    private boolean onlineServices;
+    private final java.util.Map<de.ottoextra.privacy.ConsentPolicy.Purpose, String> shownScopes =
+            new java.util.EnumMap<>(de.ottoextra.privacy.ConsentPolicy.Purpose.class);
+    private ScrollableTextWidget body;
+    private int bodyPage = -1;
+    private RoleplaySetupScreen roleplaySetup;
 
     WelcomeScreen(Screen parent) {
-        super(Text.translatable("ottoextra.welcome.title"));
+        this(parent, null);
+    }
+
+    WelcomeScreen(Screen parent, Runnable backToIntro) {
+        super(Text.translatable("ottoextra.consent.title"));
         this.parent = parent;
+        this.backToIntro = backToIntro;
     }
 
     @Override
     protected void init() {
         int centerX = width / 2;
-        int panelTop = height / 2 - PANEL_HEIGHT / 2;
-        int buttonY = panelTop + PANEL_HEIGHT - 34;
+        int panelTop = (height - panelHeight()) / 2;
+        int buttonY = panelTop + panelHeight() - 32;
+        int panelWidth = panelWidth();
 
-        addDrawableChild(ButtonWidget.builder(
-                Text.translatable("ottoextra.welcome.start"),
-                button -> acceptAndClose())
-                .dimensions(centerX - 106, buttonY, 102, 20)
-                .build());
-
-        addDrawableChild(ButtonWidget.builder(
-                Text.translatable("ottoextra.welcome.github"),
-                button -> openRepository())
-                .dimensions(centerX + 4, buttonY, 102, 20)
-                .build());
-    }
-
-    private void acceptAndClose() {
-        WelcomeScreenManager.accept();
-        closeToParent();
-    }
-
-    private void openRepository() {
-        try {
-            Util.getOperatingSystem().open(URI.create(REPOSITORY_URL));
-        } catch (Throwable error) {
-            OttoExtra.LOGGER.warn("GitHub-Seite konnte nicht geoeffnet werden: {}",
-                    error.getMessage());
-            if (client != null) {
-                client.keyboard.setClipboard(REPOSITORY_URL);
+        // Preserve the reading position on resize, but start each new page at the top.
+        double scrollY = body != null && bodyPage == page ? body.getScrollY() : 0;
+        Text content = Text.empty().append(Text.translatable("ottoextra.consent.page." + page + ".body")
+                .styled(style -> style.withColor(WelcomeStyle.TEXT)));
+        if (page == 0) {
+            var config = de.ottoextra.config.OttoExtraConfig.active();
+            for (var purpose : de.ottoextra.privacy.ConsentPolicy.Purpose.values()) {
+                shownScopes.put(purpose, de.ottoextra.privacy.ConsentPolicy.scope(config, purpose));
             }
-            status = Text.translatable("ottoextra.welcome.open_failed");
+            content = de.ottoextra.privacy.ConsentDetailsScreen.overview(config)
+                    .copy().styled(style -> style.withColor(WelcomeStyle.TEXT));
+        } else {
+            var purpose = java.util.Arrays.stream(de.ottoextra.privacy.ConsentPolicy.Purpose.values())
+                    .filter(value -> de.ottoextra.privacy.ConsentDetailsScreen.page(value) == page).findFirst().orElseThrow();
+            var config = de.ottoextra.config.OttoExtraConfig.active();
+            shownScopes.put(purpose, de.ottoextra.privacy.ConsentPolicy.scope(config, purpose));
+            content = de.ottoextra.privacy.ConsentDetailsScreen.information(config, purpose)
+                    .copy().styled(style -> style.withColor(WelcomeStyle.TEXT));
+        }
+        int bodyTop = panelTop + 80;
+        int bodyBottom = buttonY - 12;
+        body = addDrawableChild(new ScrollableTextWidget(centerX - panelWidth / 2 + 18,
+                bodyTop, panelWidth - 44, bodyBottom - bodyTop, content, textRenderer) {
+            @Override
+            protected void drawBox(DrawContext context) {
+                // The surrounding welcome panel supplies the background.
+            }
+        });
+        body.setScrollY(scrollY);
+        bodyPage = page;
+
+        if (page == 0) {
+            int choicesX = centerX - panelWidth / 2 + 12;
+            if (backToIntro != null) {
+                addDrawableChild(new WelcomeStyle.Button(choicesX, panelTop + 30, 58, 20,
+                        Text.translatable("ottoextra.consent.back"), false, button -> close()));
+            }
+            int choiceWidth = (panelWidth - 36) / 3;
+            addDrawableChild(new WelcomeStyle.Button(choicesX, buttonY, choiceWidth, 20,
+                    Text.translatable("ottoextra.consent.all.deny"), false, button -> finishAll(false)));
+            addDrawableChild(new WelcomeStyle.Button(choicesX + choiceWidth + 6, buttonY, choiceWidth, 20,
+                    Text.translatable(panelWidth < 400 ? "ottoextra.consent.individual.short"
+                            : "ottoextra.consent.individual"), false, button -> advanceIntro()));
+            addDrawableChild(new WelcomeStyle.Button(choicesX + 2 * (choiceWidth + 6), buttonY, choiceWidth, 20,
+                    Text.translatable("ottoextra.consent.all.allow"), false, button -> finishAll(true)));
+            return;
+        }
+
+        int choicesX = centerX - panelWidth / 2 + 12;
+        int choiceWidth = (panelWidth - 36) / 3;
+        addDrawableChild(new WelcomeStyle.Button(choicesX, buttonY, choiceWidth, 20,
+                Text.translatable("ottoextra.consent.back"), false, button -> {
+                    page--;
+                    clearAndInit();
+                }));
+        // Both decisions have equal emphasis; the gold hover/focus is shared.
+        addDrawableChild(new WelcomeStyle.Button(choicesX + choiceWidth + 6, buttonY, choiceWidth, 20,
+                Text.translatable("ottoextra.consent.deny"), false, button -> decideAndAdvance(false)))
+                .setTooltip(Tooltip.of(Text.translatable("ottoextra.consent.deny_next")));
+        var allow = addDrawableChild(new WelcomeStyle.Button(choicesX + 2 * (choiceWidth + 6), buttonY, choiceWidth, 20,
+                Text.translatable("ottoextra.consent.allow"), false, button -> decideAndAdvance(true)));
+        allow.setTooltip(Tooltip.of(Text.translatable("ottoextra.consent.accept_next")));
+        allow.active = page != 4 || de.ottoextra.privacy.ConsentPolicy.COMMUNITY_UPLOADS_AVAILABLE;
+    }
+
+    private void advanceIntro() {
+        page = 1;
+        clearAndInit();
+    }
+
+    private void finishAll(boolean allow) {
+        if (client == null) return;
+        // Use exactly the sources shown on this page; do not silently accept later changes.
+        // Bulk decisions preserve the user's existing RP/display choices and finish immediately.
+        WelcomeScreenManager.accept(allow, allow, allow, allow, allow, shownScopes, null);
+        client.setScreen(parent);
+    }
+
+    private void decideAndAdvance(boolean accepted) {
+        setCurrentChoice(accepted);
+        if (page < LAST_PAGE) {
+            page++;
+            clearAndInit();
+            return;
+        }
+        if (client != null) {
+            if (roleplaySetup == null) roleplaySetup = new RoleplaySetupScreen(parent, this, choices -> {
+                WelcomeScreenManager.accept(
+                        resourcePacks, externalImages, updateChecks, communityRpNameUploads, onlineServices, shownScopes, choices);
+                client.setScreen(parent);
+            });
+            client.setScreen(roleplaySetup);
+        }
+    }
+
+    private void setCurrentChoice(boolean value) {
+        switch (page) {
+            case 1 -> resourcePacks = value;
+            case 2 -> externalImages = value;
+            case 3 -> updateChecks = value;
+            case 4 -> communityRpNameUploads = value;
+            case 5 -> onlineServices = value;
+            default -> {
+            }
         }
     }
 
@@ -70,88 +159,41 @@ public final class WelcomeScreen extends Screen {
         if (parent != null) {
             parent.render(ctx, mouseX, mouseY, delta);
         }
-        ctx.fill(0, 0, width, height, 0x99000000);
+        ctx.fill(0, 0, width, height, 0xB0000000);
 
-        int panelWidth = Math.min(MAX_PANEL_WIDTH, Math.max(280, width - 32));
+        int panelWidth = panelWidth();
         int left = width / 2 - panelWidth / 2;
-        int top = height / 2 - PANEL_HEIGHT / 2;
-        int right = left + panelWidth;
-        int bottom = top + PANEL_HEIGHT;
-
-        drawPanel(ctx, left, top, right, bottom);
+        int top = (height - panelHeight()) / 2;
+        WelcomeStyle.panel(ctx, left, top, panelWidth, panelHeight());
 
         ctx.drawCenteredTextWithShadow(textRenderer, getTitle(), width / 2,
-                top + 16, 0xFFFFFFFF);
+                top + 13, 0xFFFFFFFF);
+        ctx.drawCenteredTextWithShadow(textRenderer,
+                Text.translatable("ottoextra.consent.progress", page + 1, LAST_PAGE + 1),
+                width / 2, top + 31, WelcomeStyle.MUTED);
 
-        Text version = Text.translatable(
-                "ottoextra.welcome.version",
-                WelcomeScreenManager.installedVersion());
-        ctx.drawCenteredTextWithShadow(textRenderer, version, width / 2,
-                top + 34, 0xFFB8A88F);
-
-        int textWidth = panelWidth - 42;
-        int y = top + 57;
-        y = drawWrappedCentered(ctx,
-                Text.translatable("ottoextra.welcome.intro"),
-                textWidth, y, 0xFFE6C8A9, 10);
-        y += 7;
-        y = drawWrappedCentered(ctx,
-                Text.translatable("ottoextra.welcome.features"),
-                textWidth, y, 0xFFCFCFCF, 10);
-
-        Text developers = Text.translatable("ottoextra.welcome.developers");
-        ctx.drawCenteredTextWithShadow(textRenderer, developers, width / 2,
-                top + 178, 0xFFFFD27A);
-
-        if (status != null) {
-            ctx.drawCenteredTextWithShadow(textRenderer, status, width / 2,
-                    top + 158, 0xFFFFC46B);
-        }
+        Text heading = Text.translatable("ottoextra.consent.page." + page + ".heading");
+        ctx.drawCenteredTextWithShadow(textRenderer, heading, width / 2,
+                top + 61, WelcomeStyle.GOLD);
 
         super.render(ctx, mouseX, mouseY, delta);
     }
 
-    private void drawPanel(DrawContext ctx, int left, int top, int right, int bottom) {
-        ctx.fill(left, top, right, bottom, 0xF0181715);
-        ctx.fill(left, top, right, top + 2, 0xFFE6C8A9);
-        ctx.fill(left, bottom - 2, right, bottom, 0xFFE6C8A9);
-        ctx.fill(left, top, left + 2, bottom, 0xFFE6C8A9);
-        ctx.fill(right - 2, top, right, bottom, 0xFFE6C8A9);
-
-        ctx.fill(left + 4, top + 4, right - 4, top + 5, 0xFF6E5740);
-        ctx.fill(left + 4, bottom - 5, right - 4, bottom - 4, 0xFF6E5740);
+    private int panelWidth() {
+        return Math.min(MAX_PANEL_WIDTH, width - 16);
     }
 
-    private int drawWrappedCentered(
-            DrawContext ctx,
-            Text text,
-            int maxWidth,
-            int startY,
-            int color,
-            int lineHeight) {
-        List<OrderedText> lines = textRenderer.wrapLines(text, maxWidth);
-        int y = startY;
-        for (OrderedText line : lines) {
-            ctx.drawCenteredTextWithShadow(textRenderer, line, width / 2, y, color);
-            y += lineHeight;
-        }
-        return y;
-    }
-
-    private void closeToParent() {
-        if (client != null) {
-            client.setScreen(parent);
-        }
+    private int panelHeight() {
+        return Math.min(PANEL_HEIGHT, height - 16);
     }
 
     @Override
     public boolean shouldCloseOnEsc() {
-        // Der Bildschirm soll nicht versehentlich dauerhaft uebersprungen werden.
-        return false;
+        return backToIntro != null;
     }
 
     @Override
     public void close() {
-        // Nur „Los geht's“ bestaetigt und schliesst den einmaligen Hinweis.
+        if (backToIntro != null) backToIntro.run();
     }
 }

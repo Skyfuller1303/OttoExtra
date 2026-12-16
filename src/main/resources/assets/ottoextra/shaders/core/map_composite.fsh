@@ -36,12 +36,23 @@ vec4 sampleLower(vec2 uv) {
 
 vec4 sampleComposite(vec2 uv) {
     vec4 lower = sampleLower(uv);
+    if (UpperAlpha <= 0.0) return lower;
     vec4 upper = texture(Sampler2, uv);
     return vec4(mix(lower.rgb, upper.rgb, upper.a * UpperAlpha), lower.a);
 }
 
 void main() {
-    vec4 mapColor = sampleComposite(texCoord0);
+    float lowerBrightness = mix(0.92, 1.0, clamp(LowerAlpha, 0.0, 1.0));
+    // At full coverage the mask cannot change alpha. Skip all 40 terrain samples.
+    if (FullCover >= 1.0) {
+        if (texCoord0.x < 0.0 || texCoord0.x > 1.0 || texCoord0.y < 0.0 || texCoord0.y > 1.0) {
+            fragColor = vec4(vec3(0.431, 0.481, 0.543) * NightBrightness * lowerBrightness, OverallAlpha);
+        } else {
+            vec4 color = sampleComposite(texCoord0);
+            fragColor = vec4(color.rgb * NightBrightness * lowerBrightness, OverallAlpha * color.a);
+        }
+        return;
+    }
 
     vec2 screenSize = vec2(textureSize(Sampler1, 0));
     vec2 screenUV = gl_FragCoord.xy / screenSize;
@@ -62,8 +73,6 @@ void main() {
         fragColor = vec4(0.0);
         return;
     }
-
-    float lowerBrightness = mix(0.92, 1.0, clamp(LowerAlpha, 0.0, 1.0));
 
     // Ausserhalb der Karten-Geobounds: stabile Fuellfarbe
     if (texCoord0.x < 0.0 || texCoord0.x > 1.0 || texCoord0.y < 0.0 || texCoord0.y > 1.0) {
@@ -103,6 +112,7 @@ void main() {
     // FullCover uebersteuert die Erkundungs-Maske: Karte ueberall deckend
     float alpha = max(proximityAlpha, cover);
 
+    vec4 mapColor = sampleComposite(texCoord0);
     vec3 finalColor = mapColor.rgb * NightBrightness * lowerBrightness;
     fragColor = vec4(finalColor, alpha * OverallAlpha * mapColor.a);
 }

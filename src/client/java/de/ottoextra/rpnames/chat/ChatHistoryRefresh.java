@@ -11,12 +11,16 @@ import net.minecraft.text.Text;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Aktualisiert bereits sichtbare Chatzeilen nach manuellen RP-Profiländerungen. */
 public final class ChatHistoryRefresh {
 
     private static final Map<Text, Text> ORIGINAL_MESSAGES =
             Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Fasst mehrere Anfragen im selben Tick zu einer Aktualisierung zusammen. */
+    private static final AtomicBoolean PENDING = new AtomicBoolean();
 
     private ChatHistoryRefresh() {
     }
@@ -33,8 +37,11 @@ public final class ChatHistoryRefresh {
 
     public static void request() {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client != null) {
-            client.execute(ChatHistoryRefresh::refreshNow);
+        if (client != null && PENDING.compareAndSet(false, true)) {
+            client.execute(() -> {
+                PENDING.set(false);
+                refreshNow();
+            });
         }
     }
 

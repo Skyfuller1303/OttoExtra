@@ -3,7 +3,7 @@
   "id": "ottoextra",
   "version": "${version}",
   "name": "OttoExtra",
-  "description": "Ottonien Client-Komfort: Karte, Regionen, RP-Namen, Nametags, Briefe und Chatkanaele in einer modularen Mod. Ohne KI-Text-Helfer.",
+  "description": "Client conveniences for Ottonien: maps, regions, roleplay names, letters and chat channels. Optional downloads and online services require informed consent.",
   "authors": [
     "Skyfuller1303"
   ],
@@ -17,7 +17,13 @@
   "environment": "client",
   "entrypoints": {
     "client": [
-      "de.ottoextra.OttoExtraClient"
+      "de.ottoextra.OttoExtraClient",
+      "de.ottoextra.resources.OttoExtraResourcesClient",
+      "de.ottoextra.tacticalfactions.TacticalFactionsClient"
+    ],
+    "ottoextra": [
+      "de.ottoextra.resources.OttoExtraResourcesAddon",
+      "de.ottoextra.tacticalfactions.TacticalFactionsAddon"
     ],
     "modmenu": [
       "de.ottoextra.config.OttoExtraModMenuIntegration"
@@ -27,16 +33,29 @@
     {
       "config": "ottoextra.mixins.json",
       "environment": "client"
+    },
+    {
+      "config": "ottoextra_resources.mixins.json",
+      "environment": "client"
+    },
+    {
+      "config": "ottoextra_tacticalfactions.mixins.json",
+      "environment": "client"
     }
   ],
   "depends": {
     "fabricloader": ">=0.18.1",
     "minecraft": "~1.21.11",
     "java": ">=21",
-    "fabric-api": "*"
+    "fabric-api": ">=0.141.4+1.21.11"
+  },
+  "breaks": {
+    "ottoextra_resources": "*",
+    "ottoextra_tacticalfactions": "*"
   },
   "suggests": {
     "modmenu": "*",
+    "litematica": "*",
     "xaerominimap": "*",
     "xaeroworldmap": "*"
   },

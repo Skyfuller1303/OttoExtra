@@ -103,9 +103,9 @@ public final class RegionMessageService {
         if (data == null) {
             return;
         }
-        data.requestRegionDetail(name);
+        data.prefetchRegion(name);
         if (banners != null) {
-            data.factionForRegion(name).ifPresent(banners::bannerFor);
+            banners.bannerForRegion(data, name);
         }
     }
 

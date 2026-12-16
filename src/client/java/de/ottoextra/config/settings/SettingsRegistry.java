@@ -203,8 +203,34 @@ public final class SettingsRegistry {
     public static SettingsRegistry build(OttoExtraConfig c, Runnable openPeopleBook,
                                          Runnable openGroupColors, Runnable openBannerEdit,
                                          Runnable openLetterEditor, Runnable openRegionThemes,
-                                         Runnable openFollowing, Runnable openChatColors) {
+                                         Runnable openActivityHudEdit,
+                                         Runnable openFollowing, Runnable openChatColors,
+                                         Runnable openAnimalInfoEdit) {
         SettingsRegistry r = new SettingsRegistry();
+
+        var privacy = r.module("privacy", "ottoextra.module.privacy",
+                "ottoextra.set.privacy.desc");
+        var privacyBase = tab(privacy, "ottoextra.set.tab.base");
+        card(privacyBase, "ottoextra.set.privacy.card", "ottoextra.set.privacy.card.desc",
+                Option.bool("ottoextra.consent.setting.online", "consent.onlineServices",
+                        () -> de.ottoextra.privacy.ConsentPolicy.allowed(c, de.ottoextra.privacy.ConsentPolicy.Purpose.ONLINE_SERVICES),
+                        v -> de.ottoextra.privacy.ConsentDetailsScreen.change(c, de.ottoextra.privacy.ConsentPolicy.Purpose.ONLINE_SERVICES, v)),
+                Option.bool("ottoextra.consent.setting.resourcepacks",
+                        "consent.automaticResourcePackDownloads",
+                        () -> de.ottoextra.privacy.ConsentPolicy.allowed(c, de.ottoextra.privacy.ConsentPolicy.Purpose.RESOURCE_PACKS),
+                        v -> de.ottoextra.privacy.ConsentDetailsScreen.change(c, de.ottoextra.privacy.ConsentPolicy.Purpose.RESOURCE_PACKS, v)),
+                Option.bool("ottoextra.consent.setting.images",
+                        "consent.externalImageDownloads",
+                        () -> de.ottoextra.privacy.ConsentPolicy.allowed(c, de.ottoextra.privacy.ConsentPolicy.Purpose.EXTERNAL_IMAGES),
+                        v -> de.ottoextra.privacy.ConsentDetailsScreen.change(c, de.ottoextra.privacy.ConsentPolicy.Purpose.EXTERNAL_IMAGES, v)),
+                Option.bool("ottoextra.consent.setting.updates",
+                        "consent.updateChecks",
+                        () -> de.ottoextra.privacy.ConsentPolicy.allowed(c, de.ottoextra.privacy.ConsentPolicy.Purpose.UPDATE_CHECKS),
+                        v -> de.ottoextra.privacy.ConsentDetailsScreen.change(c, de.ottoextra.privacy.ConsentPolicy.Purpose.UPDATE_CHECKS, v)),
+                Option.bool("ottoextra.consent.setting.rpUpload",
+                        "consent.communityRpNameUploads",
+                        () -> de.ottoextra.privacy.ConsentPolicy.allowed(c, de.ottoextra.privacy.ConsentPolicy.Purpose.COMMUNITY_UPLOADS),
+                        v -> de.ottoextra.privacy.ConsentDetailsScreen.change(c, de.ottoextra.privacy.ConsentPolicy.Purpose.COMMUNITY_UPLOADS, v)));
 
         var rp = r.module("resourcepack", "ottoextra.module.resourcepack", "ottoextra.set.rp.desc");
         var rpBase = tab(rp, "ottoextra.set.tab.base");
@@ -214,9 +240,7 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.rp.autoEnable", "resourcepack.autoEnable",
                         () -> c.resourcepack.autoEnable, v -> c.resourcepack.autoEnable = v),
                 Option.bool("ottoextra.config.rp.checkOnStartup", "resourcepack.checkOnStartup",
-                        () -> c.resourcepack.checkOnStartup, v -> c.resourcepack.checkOnStartup = v),
-                Option.bool("ottoextra.config.rp.respectUserDisable", "resourcepack.respectUserDisable",
-                        () -> c.resourcepack.respectUserDisable, v -> c.resourcepack.respectUserDisable = v)
+                        () -> c.resourcepack.checkOnStartup, v -> c.resourcepack.checkOnStartup = v)
                         .tooltip("ottoextra.set.rp.respect.tip"));
         var rpAdv = tab(rp, "ottoextra.set.tab.advanced");
         card(rpAdv, "ottoextra.set.rp.net", "ottoextra.set.rp.net.desc",
@@ -305,7 +329,13 @@ public final class SettingsRegistry {
                 Option.cycle("ottoextra.config.regions.position", "regions.overlayPosition",
                         () -> c.regions.overlayPosition, v -> c.regions.overlayPosition = v,
                         "TOP_CENTER", "TOP_RIGHT", "TOP_LEFT", "CENTER"),
+                Option.cycle("ottoextra.config.regions.zoneBannerStyle", "regions.zoneBannerStyle",
+                        () -> c.regions.zoneBannerStyle == null ? "plakette" : c.regions.zoneBannerStyle,
+                        v -> c.regions.zoneBannerStyle = v,
+                        de.ottoextra.regions.zonebanner.ZoneBannerStyles.ids()),
                 Option.action("ottoextra.config.regions.themes", "regions.themes", openRegionThemes),
+                Option.action("ottoextra.config.regions.refreshData", "regions.refreshData",
+                        de.ottoextra.regions.RegionsServices::refreshToChat),
                 Option.action("ottoextra.config.preview", "regions.preview",
                         de.ottoextra.config.OttoExtraConfigScreen::triggerPreview));
         var regAdv = tab(reg, "ottoextra.set.tab.advanced");
@@ -364,7 +394,10 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.nametags.showRpName", "nametags.showRpName",
                         () -> c.nametags.showRpName, v -> c.nametags.showRpName = v),
                 Option.bool("ottoextra.config.nametags.showPlayerName", "nametags.showPlayerName",
-                        () -> c.nametags.showPlayerName, v -> c.nametags.showPlayerName = v));
+                        () -> c.nametags.showPlayerName, v -> c.nametags.showPlayerName = v),
+                Option.bool("ottoextra.config.nametags.showApiNames", "nametags.showApiNames",
+                        () -> c.nametags.showApiNames, v -> c.nametags.showApiNames = v)
+                        .tooltip("ottoextra.opt.nametags.showApiNames.help"));
         var tagsAdv = tab(tags, "ottoextra.set.tab.advanced");
         card(tagsAdv, "ottoextra.set.tags.scale", "ottoextra.set.tags.scale.desc",
                 Option.floatVal("ottoextra.adv.tagTitleScale", "nametags.titleScale",
@@ -415,7 +448,9 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.map.minimapPainted", "map.minimapPainted",
                         () -> c.map.minimapPainted, v -> c.map.minimapPainted = v),
                 Option.bool("ottoextra.config.map.minimapPolitical", "map.minimapPolitical",
-                        () -> c.map.minimapPolitical, v -> c.map.minimapPolitical = v));
+                        () -> c.map.minimapPolitical, v -> c.map.minimapPolitical = v),
+                Option.bool("ottoextra.config.map.worldMapOpenAnimation", "map.worldMapOpenAnimation",
+                        () -> c.map.worldMapOpenAnimation, v -> c.map.worldMapOpenAnimation = v));
         card(mapMini, "ottoextra.set.map.hud", "ottoextra.set.map.hud.desc",
                 Option.bool("ottoextra.config.map.minimapBanner", "map.minimapBanner",
                         () -> c.map.minimapBanner, v -> c.map.minimapBanner = v),
@@ -466,6 +501,12 @@ public final class SettingsRegistry {
                         () -> c.map.nameHudWidth, v -> c.map.nameHudWidth = v, 20, 400),
                 Option.intVal("ottoextra.adv.stateHudWidth", "map.stateHudWidth",
                         () -> c.map.stateHudWidth, v -> c.map.stateHudWidth = v, 20, 400),
+                Option.intVal("ottoextra.adv.nameHudHeight", "map.nameHudHeight",
+                        () -> c.map.nameHudHeight, v -> c.map.nameHudHeight = v, 0, 160)
+                        .tooltip("ottoextra.adv.hudHeight.tip"),
+                Option.intVal("ottoextra.adv.stateHudHeight", "map.stateHudHeight",
+                        () -> c.map.stateHudHeight, v -> c.map.stateHudHeight = v, 0, 160)
+                        .tooltip("ottoextra.adv.hudHeight.tip"),
                 Option.floatVal("ottoextra.adv.nameHudScale", "map.nameHudScale",
                         () -> c.map.nameHudScale, v -> c.map.nameHudScale = v, 0.5, 3),
                 Option.floatVal("ottoextra.adv.stateHudScale", "map.stateHudScale",
@@ -476,6 +517,9 @@ public final class SettingsRegistry {
                         () -> c.map.stateHudColor, v -> c.map.stateHudColor = v),
                 Option.intVal("ottoextra.adv.factionHudWidth", "map.factionHudWidth",
                         () -> c.map.factionHudWidth, v -> c.map.factionHudWidth = v, 20, 400),
+                Option.intVal("ottoextra.adv.factionHudHeight", "map.factionHudHeight",
+                        () -> c.map.factionHudHeight, v -> c.map.factionHudHeight = v, 0, 160)
+                        .tooltip("ottoextra.adv.hudHeight.tip"),
                 Option.floatVal("ottoextra.adv.factionHudScale", "map.factionHudScale",
                         () -> c.map.factionHudScale, v -> c.map.factionHudScale = v, 0.5, 3),
                 Option.color("ottoextra.adv.factionHudColor", "map.factionHudColor",
@@ -504,11 +548,23 @@ public final class SettingsRegistry {
                         "Unbekannt", "???"));
         card(rpnBase, "ottoextra.set.rpn.colors", "ottoextra.set.rpn.colors.desc",
                 Option.color("ottoextra.config.rpnames.playerNameColor", "rpnames.globalPlayerNameColor",
-                        () -> c.rpnames.globalPlayerNameColor, v -> c.rpnames.globalPlayerNameColor = v)
+                        () -> c.rpnames.globalPlayerNameColor, v -> {
+                            c.rpnames.globalPlayerNameColor = v;
+                            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+                        })
                         .tooltip("ottoextra.set.rpn.playerNameColor.tip"),
                 Option.color("ottoextra.config.rpnames.rpNameColor", "rpnames.globalRpNameColor",
-                        () -> c.rpnames.globalRpNameColor, v -> c.rpnames.globalRpNameColor = v)
-                        .tooltip("ottoextra.set.rpn.rpNameColor.tip"));
+                        () -> c.rpnames.globalRpNameColor, v -> {
+                            c.rpnames.globalRpNameColor = v;
+                            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+                        })
+                        .tooltip("ottoextra.set.rpn.rpNameColor.tip"),
+                Option.bool("ottoextra.config.rpnames.nobilityColorForAllTitles", "rpnames.nobilityColorForAllTitles",
+                        () -> c.rpnames.nobilityColorForAllTitles, v -> {
+                            c.rpnames.nobilityColorForAllTitles = v;
+                            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+                        })
+                        .tooltip("ottoextra.set.rpn.nobilityColorForAllTitles.tip"));
         card(rpnBase, "ottoextra.set.rpn.click", "ottoextra.set.rpn.click.desc",
                 Option.bool("ottoextra.config.rpnames.openBookOnClick", "rpnames.openBookOnClick",
                         () -> c.rpnames.openBookOnClick, v -> c.rpnames.openBookOnClick = v)
@@ -579,11 +635,18 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.module.letter", "letter.enabled",
                         () -> c.letter.enabled, v -> c.letter.enabled = v),
                 Option.cycle("ottoextra.config.letter.sendMode", "letter.sendMode",
-                        () -> c.letter.sendMode, v -> c.letter.sendMode = v, "LEGACY", "PAGE")
+                        () -> c.letter.sendMode, v -> c.letter.sendMode = v,
+                        "LEGACY", "PAGE", "V2")
                         .tooltip("ottoextra.set.letter.sendMode.tip"),
                 Option.string("ottoextra.set.letter.triggerItem", "letter.triggerItemName",
                         () -> c.letter.triggerItemName, v -> c.letter.triggerItemName = v)
                         .tooltip("ottoextra.set.letter.triggerItem.tip"),
+                Option.bool("ottoextra.set.letter.openRecipientAfterWrite", "letter.openRecipientAfterWrite",
+                        () -> c.letter.openRecipientAfterWrite, v -> c.letter.openRecipientAfterWrite = v)
+                        .tooltip("ottoextra.set.letter.openRecipientAfterWrite.tip"),
+                Option.bool("ottoextra.set.letter.exportSubfoldersByPlayer", "letter.exportSubfoldersByPlayer",
+                        () -> c.letter.exportSubfoldersByPlayer, v -> c.letter.exportSubfoldersByPlayer = v)
+                        .tooltip("ottoextra.set.letter.exportSubfoldersByPlayer.tip"),
                 Option.action("ottoextra.config.letter.open", "letter.open", openLetterEditor));
         card(letterBase, "ottoextra.set.letter.formatting", "ottoextra.set.letter.formatting.desc",
                 Option.bool("ottoextra.config.letter.formattingEnabled", "letter.formattingEnabled",
@@ -597,7 +660,13 @@ public final class SettingsRegistry {
                         v -> c.letter.formattingConvertAmpersandOnPaste = v)
                         .tooltip("ottoextra.set.letter.formattingPaste.tip"),
                 Option.bool("ottoextra.config.letter.preview", "letter.previewEnabled",
-                        () -> c.letter.previewEnabled, v -> c.letter.previewEnabled = v));
+                        () -> c.letter.previewEnabled, v -> c.letter.previewEnabled = v),
+                Option.string("ottoextra.config.letter.signature", "letter.signature",
+                        () -> de.ottoextra.letter.placeholder.SignatureExpander
+                                .toFieldText(c.letter.signature),
+                        v -> c.letter.signature = de.ottoextra.letter.placeholder.SignatureExpander
+                                .fromFieldText(v))
+                        .tooltip("ottoextra.set.letter.signature.tip"));
         var letterAdv = tab(letter, "ottoextra.set.tab.advanced");
         card(letterAdv, "ottoextra.set.letter.commands", "ottoextra.set.letter.commands.desc",
                 Option.command("ottoextra.set.letter.letterCommand", "letter.letterCommand",
@@ -631,8 +700,177 @@ public final class SettingsRegistry {
                         v -> c.letter.pageModeSendDelayMs = v, 200, 5000)
                         .tooltip("ottoextra.set.letter.pageModeDelay.tip"));
 
+        var animalInfo = r.module("animalinfo", "ottoextra.module.animalinfo",
+                "ottoextra.set.animalinfo.desc");
+        var animalInfoBase = tab(animalInfo, "ottoextra.set.tab.base");
+        card(animalInfoBase, "ottoextra.set.animalinfo.toast",
+                "ottoextra.set.animalinfo.toast.desc",
+                Option.bool("ottoextra.config.animalinfo.enabled", "animalInfo.enabled",
+                        () -> c.animalInfo.enabled, v -> c.animalInfo.enabled = v),
+                Option.bool("ottoextra.config.animalinfo.hideChat", "animalInfo.hideAutomaticChat",
+                        () -> c.animalInfo.hideAutomaticChat,
+                        v -> c.animalInfo.hideAutomaticChat = v)
+                        .tooltip("ottoextra.set.animalinfo.hideChat.tip"),
+                Option.bool("ottoextra.config.animalinfo.hideOwnMount", "animalInfo.hideOwnMount",
+                        () -> c.animalInfo.hideOwnMount,
+                        v -> c.animalInfo.hideOwnMount = v)
+                        .tooltip("ottoextra.set.animalinfo.hideOwnMount.tip"),
+                Option.action("ottoextra.config.animalinfo.layout",
+                        "animalInfo.layout", openAnimalInfoEdit));
+        card(animalInfoBase, "ottoextra.set.animalinfo.style", "ottoextra.set.animalinfo.style.desc",
+                Option.cycle("ottoextra.config.animalinfo.toastStyle", "animalInfo.toastStyle",
+                        () -> c.animalInfo.toastStyle().id(), v -> c.animalInfo.toastStyle = v,
+                        de.ottoextra.animalinfo.AnimalToastStyle.ids())
+                        .tooltip("ottoextra.set.animalinfo.style.tip"));
+        card(animalInfoBase, "ottoextra.set.animalinfo.nametag",
+                "ottoextra.set.animalinfo.nametag.desc",
+                Option.bool("ottoextra.config.animalinfo.nametagShowGender", "animalInfo.nametagShowGender",
+                        () -> c.animalInfo.nametagShowGender, v -> c.animalInfo.nametagShowGender = v)
+                        .tooltip("ottoextra.set.animalinfo.nametagShowGender.tip"),
+                Option.bool("ottoextra.config.animalinfo.nametagGenderColor", "animalInfo.nametagGenderColor",
+                        () -> c.animalInfo.nametagGenderColor, v -> c.animalInfo.nametagGenderColor = v)
+                        .tooltip("ottoextra.set.animalinfo.nametagGenderColor.tip"),
+                Option.bool("ottoextra.config.animalinfo.nametagIncludeUnregistered", "animalInfo.nametagIncludeUnregistered",
+                        () -> c.animalInfo.nametagIncludeUnregistered, v -> c.animalInfo.nametagIncludeUnregistered = v)
+                        .tooltip("ottoextra.set.animalinfo.nametagIncludeUnregistered.tip"));
+        card(animalInfoBase, "ottoextra.set.animalinfo.glow", "ottoextra.set.animalinfo.glow.desc",
+                Option.bool("ottoextra.config.animalinfo.genderGlowEnabled", "animalInfo.genderGlowEnabled",
+                        () -> c.animalInfo.genderGlowEnabled, v -> c.animalInfo.genderGlowEnabled = v)
+                        .tooltip("ottoextra.set.animalinfo.glow.tip"),
+                Option.bool("ottoextra.config.animalinfo.breedingGlowEnabled", "animalInfo.breedingGlowEnabled",
+                        () -> c.animalInfo.breedingGlowEnabled, v -> c.animalInfo.breedingGlowEnabled = v)
+                        .tooltip("ottoextra.set.animalinfo.breedingGlow.tip"),
+                Option.bool("ottoextra.config.animalinfo.shearGlowEnabled", "animalInfo.shearGlowEnabled",
+                        () -> c.animalInfo.shearGlowEnabled, v -> c.animalInfo.shearGlowEnabled = v)
+                        .tooltip("ottoextra.set.animalinfo.shearGlow.tip"));
+        var animalInfoAdvanced = tab(animalInfo, "ottoextra.set.tab.advanced");
+        card(animalInfoAdvanced, "ottoextra.set.animalinfo.localCache", "ottoextra.set.animalinfo.localCache.desc",
+                Option.bool("ottoextra.config.animalinfo.rememberAnimalIdentities", "animalInfo.rememberAnimalIdentities",
+                        () -> c.animalInfo.rememberAnimalIdentities, v -> c.animalInfo.rememberAnimalIdentities = v)
+                        .tooltip("ottoextra.set.animalinfo.localCache.tip"),
+                Option.action("ottoextra.config.animalinfo.forgetAnimals", "animalInfo.forgetAnimals",
+                        de.ottoextra.horses.HorseRegistry::forgetLocalAnimals)
+                        .tooltip("ottoextra.set.animalinfo.forgetAnimals.tip"));
+        card(animalInfoAdvanced, "ottoextra.set.animalinfo.overview", "ottoextra.set.animalinfo.overview.desc",
+                Option.bool("ottoextra.horses.filter.cows", "animalInfo.overviewShowCows",
+                        () -> c.animalInfo.overviewShowCows, v -> c.animalInfo.overviewShowCows = v),
+                Option.bool("ottoextra.horses.filter.chickens", "animalInfo.overviewShowChickens",
+                        () -> c.animalInfo.overviewShowChickens, v -> c.animalInfo.overviewShowChickens = v),
+                Option.bool("ottoextra.horses.filter.pigs", "animalInfo.overviewShowPigs",
+                        () -> c.animalInfo.overviewShowPigs, v -> c.animalInfo.overviewShowPigs = v),
+                Option.bool("ottoextra.horses.filter.goats", "animalInfo.overviewShowGoats",
+                        () -> c.animalInfo.overviewShowGoats, v -> c.animalInfo.overviewShowGoats = v),
+                Option.bool("ottoextra.horses.filter.sheep", "animalInfo.overviewShowSheep",
+                        () -> c.animalInfo.overviewShowSheep, v -> c.animalInfo.overviewShowSheep = v));
+        card(animalInfoAdvanced, "ottoextra.set.animalinfo.timing",
+                "ottoextra.set.animalinfo.timing.desc",
+                Option.intVal("ottoextra.config.animalinfo.hoverDelay",
+                        "animalInfo.hoverDelayMs",
+                        () -> c.animalInfo.hoverDelayMs, v -> c.animalInfo.hoverDelayMs = v,
+                        100, 2000),
+                Option.intVal("ottoextra.config.animalinfo.cacheDuration",
+                        "animalInfo.cacheDurationMs",
+                        () -> c.animalInfo.cacheDurationMs,
+                        v -> c.animalInfo.cacheDurationMs = v, 1000, 60000),
+                Option.intVal("ottoextra.config.animalinfo.responseTimeout",
+                        "animalInfo.responseTimeoutMs",
+                        () -> c.animalInfo.responseTimeoutMs,
+                        v -> c.animalInfo.responseTimeoutMs = v, 1000, 10000));
+
         var tweaks = r.module("tweaks", "ottoextra.module.tweaks", "ottoextra.set.tweaks.desc");
         var tweaksBase = tab(tweaks, "ottoextra.set.tab.base");
+        card(tweaksBase, "ottoextra.set.tweaks.chatLog", "ottoextra.set.tweaks.chatLog.desc",
+                Option.bool("ottoextra.config.tweaks.chatLog", "tweaks.chatLog",
+                        () -> de.ottoextra.privacy.LocalPrivacy.chatAllowed(c, true),
+                        v -> de.ottoextra.privacy.LocalChatConsentScreen.change(c, v))
+                        .tooltip("ottoextra.set.tweaks.chatLog.tip"),
+                Option.cycle("ottoextra.privacy.chat.scope", "tweaks.chatLogScope",
+                        () -> c.tweaks.chatLogScope, v -> {
+                            c.tweaks.chatLogScope = v;
+                            de.ottoextra.privacy.LocalPrivacy.reconcile(c);
+                            c.save();
+                        }, "OTTONIEN", "ALL"));
+        card(tweaksBase, "ottoextra.set.tweaks.combatMode", "ottoextra.set.tweaks.combatMode.desc",
+                Option.bool("ottoextra.config.tweaks.combatModeHud", "tweaks.combatModeHud",
+                        () -> c.tweaks.combatModeHud, v -> c.tweaks.combatModeHud = v)
+                        .tooltip("ottoextra.set.tweaks.combatMode.tip"));
+        card(tweaksBase, "ottoextra.set.tweaks.craftingHud", "ottoextra.set.tweaks.craftingHud.desc",
+                Option.bool("ottoextra.config.tweaks.craftingHud", "tweaks.craftingHud",
+                        () -> c.tweaks.craftingHud, v -> c.tweaks.craftingHud = v)
+                        .tooltip("ottoextra.set.tweaks.craftingHud.tip"),
+                Option.bool("ottoextra.config.tweaks.craftingHudSounds", "tweaks.craftingHudSounds",
+                        () -> c.tweaks.craftingHudSounds, v -> c.tweaks.craftingHudSounds = v)
+                        .tooltip("ottoextra.set.tweaks.craftingHudSounds.tip"));
+        card(tweaksBase, "ottoextra.set.crafting.werkstatt", "ottoextra.set.crafting.werkstatt.desc",
+                Option.bool("ottoextra.config.crafting.werkstattEnabled", "crafting.werkstattEnabled",
+                        () -> c.crafting.werkstattEnabled, v -> c.crafting.werkstattEnabled = v)
+                        .tooltip("ottoextra.config.crafting.werkstattEnabled.tip"),
+                Option.bool("ottoextra.config.crafting.werkstattAutoRun", "crafting.werkstattAutoRun",
+                        () -> c.crafting.werkstattAutoRun, v -> c.crafting.werkstattAutoRun = v)
+                        .tooltip("ottoextra.config.crafting.werkstattAutoRun.tip"),
+                Option.bool("ottoextra.config.crafting.werkstattLockView", "crafting.werkstattLockView",
+                        () -> c.crafting.werkstattLockView, v -> c.crafting.werkstattLockView = v)
+                        .tooltip("ottoextra.config.crafting.werkstattLockView.tip"),
+                Option.bool("ottoextra.config.crafting.werkstattHud", "crafting.werkstattHud",
+                        () -> c.crafting.werkstattHud, v -> c.crafting.werkstattHud = v),
+                Option.bool("ottoextra.config.crafting.werkstattStopOnUnfocus", "crafting.werkstattStopOnUnfocus",
+                        () -> c.crafting.werkstattStopOnUnfocus, v -> c.crafting.werkstattStopOnUnfocus = v));
+        card(tweaksBase, "ottoextra.set.conditions", "ottoextra.set.conditions.desc",
+                Option.bool("ottoextra.config.conditions.autoCheck", "conditions.autoCheck",
+                        () -> c.conditions.autoCheck, v -> c.conditions.autoCheck = v),
+                Option.bool("ottoextra.config.conditions.hiddenCheck", "conditions.hiddenCheck",
+                        () -> c.conditions.hiddenCheck, v -> c.conditions.hiddenCheck = v),
+                Option.intVal("ottoextra.config.conditions.intervalMinutes", "conditions.intervalMinutes",
+                        () -> c.conditions.intervalMinutes, v -> c.conditions.intervalMinutes = v, 1, 60),
+                Option.bool("ottoextra.config.conditions.share", "conditions.share",
+                        () -> c.conditions.share, v -> c.conditions.share = v),
+                Option.bool("ottoextra.config.conditions.showOthers", "conditions.showOthers",
+                        () -> c.conditions.showOthers, v -> c.conditions.showOthers = v),
+                Option.bool("ottoextra.config.conditions.nametagSymbols", "conditions.nametagSymbols",
+                        () -> c.conditions.nametagSymbols, v -> c.conditions.nametagSymbols = v),
+                Option.bool("ottoextra.config.conditions.hud", "conditions.hud",
+                        () -> c.conditions.hud, v -> c.conditions.hud = v),
+                Option.bool("ottoextra.config.conditions.effects", "conditions.effects",
+                        () -> c.conditions.effects, v -> c.conditions.effects = v),
+                Option.bool("ottoextra.config.conditions.effectsSelf", "conditions.effectsSelf",
+                        () -> c.conditions.effectsSelf, v -> c.conditions.effectsSelf = v),
+                Option.bool("ottoextra.config.conditions.effectAnimations", "conditions.effectAnimations",
+                        () -> c.conditions.effectAnimations, v -> c.conditions.effectAnimations = v),
+                Option.string("ottoextra.config.conditions.baseUrl", "conditions.baseUrl",
+                        () -> c.conditions.baseUrl, v -> c.conditions.baseUrl = v),
+                Option.bool("ottoextra.config.debug.ailmentTrace", "debug.ailmentTrace",
+                        () -> c.debug.ailmentTrace, v -> c.debug.ailmentTrace = v));
+        card(tweaksBase, "ottoextra.set.regions.activityHud",
+                "ottoextra.set.regions.activityHud.desc",
+                Option.bool("ottoextra.config.regions.activityHudEnabled",
+                        "regions.activityHudEnabled",
+                        () -> c.regions.activityHudEnabled,
+                        v -> c.regions.activityHudEnabled = v)
+                        .tooltip("ottoextra.set.regions.activityHudEnabled.tip"),
+                Option.bool("ottoextra.config.regions.activityHudShowClock",
+                        "regions.activityHudShowClock",
+                        () -> c.regions.activityHudShowClock,
+                        v -> c.regions.activityHudShowClock = v),
+                Option.bool("ottoextra.config.regions.activityHudShowLastUpdated",
+                        "regions.activityHudShowLastUpdated",
+                        () -> c.regions.activityHudShowLastUpdated,
+                        v -> c.regions.activityHudShowLastUpdated = v),
+                Option.cycle("ottoextra.config.regions.activityHudPosition",
+                        "regions.activityHudPosition",
+                        () -> c.regions.activityHudPosition,
+                        v -> c.regions.activityHudPosition = v,
+                        "MIDDLE_LEFT", "TOP_LEFT", "BOTTOM_LEFT",
+                        "MIDDLE_RIGHT", "TOP_RIGHT", "BOTTOM_RIGHT", "CUSTOM"),
+                Option.intVal("ottoextra.config.regions.activityHudMaxEntries",
+                        "regions.activityHudMaxEntries",
+                        () -> c.regions.activityHudMaxEntries,
+                        v -> c.regions.activityHudMaxEntries = v, 1, 20),
+                Option.floatVal("ottoextra.config.regions.activityHudScale",
+                        "regions.activityHudScale",
+                        () -> c.regions.activityHudScale,
+                        v -> c.regions.activityHudScale = v, 0.5, 2.0),
+                Option.action("ottoextra.config.regions.activityHudEdit",
+                        "regions.activityHudEdit", openActivityHudEdit));
         card(tweaksBase, "ottoextra.set.tweaks.toolprotect", "ottoextra.set.tweaks.toolprotect.desc",
                 Option.bool("ottoextra.config.tweaks.toolprotect", "tweaks.toolProtect.enabled",
                         () -> c.tweaks.toolProtect.enabled, v -> c.tweaks.toolProtect.enabled = v),
@@ -644,9 +882,40 @@ public final class SettingsRegistry {
                         () -> c.tweaks.toolProtect.warnBelowPercent,
                         v -> c.tweaks.toolProtect.warnBelowPercent = v, 1, 50)
                         .tooltip("ottoextra.set.tweaks.toolprotect.warnPercent.tip"));
+        card(tweaksBase, "ottoextra.set.tweaks.vote", "ottoextra.set.tweaks.vote.desc",
+                Option.bool("ottoextra.config.tweaks.vote.enabled", "tweaks.vote.enabled",
+                        () -> c.tweaks.vote.enabled, v -> c.tweaks.vote.enabled = v),
+                Option.intVal("ottoextra.config.tweaks.vote.resetHour", "tweaks.vote.resetHour",
+                        () -> c.tweaks.vote.resetHour, v -> c.tweaks.vote.resetHour = v,
+                        0, 23),
+                Option.intVal("ottoextra.config.tweaks.vote.joinDelay", "tweaks.vote.joinDelaySeconds",
+                        () -> c.tweaks.vote.joinDelaySeconds,
+                        v -> c.tweaks.vote.joinDelaySeconds = v, 0, 60),
+                Option.intVal("ottoextra.config.tweaks.vote.toastDuration",
+                        "tweaks.vote.toastDurationSeconds",
+                        () -> c.tweaks.vote.toastDurationSeconds,
+                        v -> c.tweaks.vote.toastDurationSeconds = v, 2, 60),
+                Option.intVal("ottoextra.config.tweaks.vote.reminderInterval",
+                        "tweaks.vote.reminderIntervalMinutes",
+                        () -> c.tweaks.vote.reminderIntervalMinutes,
+                        v -> c.tweaks.vote.reminderIntervalMinutes = v, 1, 1440));
+        card(tweaksBase, "ottoextra.set.tweaks.litematica",
+                "ottoextra.set.tweaks.litematica.desc",
+                Option.bool("ottoextra.config.tweaks.litematica.localizedBlockNames",
+                        "tweaks.litematica.localizedBlockNames",
+                        () -> c.tweaks.litematica.localizedBlockNames,
+                        v -> c.tweaks.litematica.localizedBlockNames = v)
+                        .tooltip("ottoextra.set.tweaks.litematica.localizedBlockNames.tip"),
+                Option.bool("ottoextra.config.tweaks.litematica.fachwerkAutoTune",
+                        "tweaks.litematica.fachwerkAutoTune",
+                        () -> c.tweaks.litematica.fachwerkAutoTune,
+                        v -> c.tweaks.litematica.fachwerkAutoTune = v)
+                        .tooltip("ottoextra.set.tweaks.litematica.fachwerkAutoTune.tip"));
         card(tweaksBase, "ottoextra.set.tweaks.lowhealth", "ottoextra.set.tweaks.lowhealth.desc",
                 Option.bool("ottoextra.config.tweaks.lowhealth", "tweaks.lowHealth.enabled",
                         () -> c.tweaks.lowHealth.enabled, v -> c.tweaks.lowHealth.enabled = v),
+                Option.bool("ottoextra.privacy.lowhealth.reduced", "tweaks.lowHealth.reducedMotion",
+                        () -> c.tweaks.lowHealth.reducedMotion, v -> c.tweaks.lowHealth.reducedMotion = v),
                 Option.bool("ottoextra.config.tweaks.lowhealth.vignette", "tweaks.lowHealth.vignetteEnabled",
                         () -> c.tweaks.lowHealth.vignetteEnabled, v -> c.tweaks.lowHealth.vignetteEnabled = v),
                 Option.bool("ottoextra.config.tweaks.lowhealth.heartbeat", "tweaks.lowHealth.heartbeatEnabled",
@@ -674,6 +943,17 @@ public final class SettingsRegistry {
                 Option.bool("ottoextra.config.tweaks.lowhealth.calm", "tweaks.lowHealth.calmAfterNoDamage",
                         () -> c.tweaks.lowHealth.calmAfterNoDamage, v -> c.tweaks.lowHealth.calmAfterNoDamage = v)
                         .tooltip("ottoextra.set.tweaks.lowhealth.calm.tip"));
+        var tweaksAdvanced = tab(tweaks, "ottoextra.set.tab.advanced");
+        card(tweaksAdvanced, "ottoextra.set.regions.activityHudPosition",
+                "ottoextra.set.regions.activityHudPosition.desc",
+                Option.intVal("ottoextra.config.regions.activityHudOffsetX",
+                        "regions.activityHudOffsetX",
+                        () -> c.regions.activityHudOffsetX,
+                        v -> c.regions.activityHudOffsetX = v, -1000, 1000),
+                Option.intVal("ottoextra.config.regions.activityHudOffsetY",
+                        "regions.activityHudOffsetY",
+                        () -> c.regions.activityHudOffsetY,
+                        v -> c.regions.activityHudOffsetY = v, -1000, 1000));
 
         return r;
     }

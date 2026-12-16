@@ -3,6 +3,7 @@ package de.ottoextra.rpnames.chat;
 import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.rpnames.model.LocalRpProfile;
 import de.ottoextra.rpnames.store.LocalRpIdentityStore;
+import de.ottoextra.rpnames.title.TitleColorResolver;
 import de.ottoextra.rpnames.title.TitleRegistry;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.ObjectTextContent;
@@ -34,7 +35,7 @@ public final class ChatNameRewriter {
         try {
             SpeakerBounds bounds = SpeakerBounds.from(message);
             LocalRpProfile forced = forcedAccount == null || forcedAccount.isBlank()
-                    ? null : store.findByName(forcedAccount).orElse(null);
+                    ? null : profileForAccount(forcedAccount);
             SpeakerInfo si = findSpeaker(message, cfg, bounds, forced, false);
             if (si == null) {
                 return message;
@@ -260,10 +261,20 @@ public final class ChatNameRewriter {
             }
             int sp = firstLine.lastIndexOf(' ');
             String account = sp >= 0 ? firstLine.substring(sp + 1) : firstLine;
-            return store.findByName(account).orElse(null);
+            return profileForAccount(account);
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    private LocalRpProfile profileForAccount(String account) {
+        LocalRpProfile indexed = store.findByName(account).orElse(null);
+        if (store != de.ottoextra.rpnames.RpNamesServices.store()) {
+            return indexed;
+        }
+        // Chat must use the same local-player/proxy fallback as tablist and nametags.
+        return de.ottoextra.rpnames.RpNamesServices.displayProfile(
+                indexed == null ? null : indexed.uuid, account).orElse(indexed);
     }
 
     private Text rebuild(Text node, SpeakerInfo si, int[] flatPos, boolean titleOnly) {
@@ -368,7 +379,10 @@ public final class ChatNameRewriter {
                             si.profile().colors.chatNameColor, si.profile().title)
                     : de.ottoextra.rpnames.RpNamesServices.rpNameColor(
                             si.profile().colors.chatNameColor, si.profile().title);
-            out.append(colored(unknown, color));
+            MutableText unknownName = colored(unknown, color);
+            unknownName.setStyle(ChatMeetLink.decorate(unknownName.getStyle(),
+                    si.profile().accountName, unknown));
+            out.append(unknownName);
         } else {
             out.append(displayName(si.profile(), Style.EMPTY, renderOurTitle));
         }
@@ -463,18 +477,9 @@ public final class ChatNameRewriter {
         if (!ownTitleApplies(profile)) {
             return null;
         }
-        var catalog = de.ottoextra.rpnames.RpNamesServices.catalog();
-        String groupTitleColor = null;
-        Optional<TitleRegistry.ResolvedTitle> resolved = titles.find(profile.title);
-        if (resolved.isPresent()) {
-            groupTitleColor = resolved.get().group().titleColor;
-        }
-        String catalogColor = catalog != null
-                ? catalog.titleColor(profile.title).orElse(null) : null;
-        String fallback = catalog != null ? catalog.fallbackTitleColor() : "#a17f5f";
-        String pers = profile.colors.chatTitleColor;
-        String titleColor = firstNonBlank(pers,
-                firstNonBlank(catalogColor, firstNonBlank(groupTitleColor, fallback)));
+        String titleColor = TitleColorResolver.resolve(profile,
+                profile.colors.chatTitleColor, profile.title,
+                de.ottoextra.rpnames.RpNamesServices.catalog(), titles);
         return colored(de.ottoextra.rpnames.RpNamesServices
                 .displayTitle(profile) + " ", titleColor);
     }
@@ -527,7 +532,11 @@ public final class ChatNameRewriter {
             return null;
         }
         ProfileMatch best = null;
-        for (LocalRpProfile p : store.all()) {
+        for (LocalRpProfile indexed : store.all()) {
+            if (matchIdentity(speaker, indexed) == null) {
+                continue;
+            }
+            LocalRpProfile p = profileForAccount(indexed.accountName);
             if (!profileAllowed(p, cfg, titleOnly)) {
                 continue;
             }

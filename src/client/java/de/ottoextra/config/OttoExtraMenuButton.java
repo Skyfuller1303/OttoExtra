@@ -19,17 +19,22 @@ public final class OttoExtraMenuButton extends PressableWidget {
     private static final int ICON_SIZE = 24;
     private static final int ICON_TEX = 128;
 
-    private final Screen parent;
+    private final Runnable action;
 
     public OttoExtraMenuButton(int x, int y, int size, Screen parent) {
+        this(x, y, size, Text.translatable("ottoextra.menu.settings"),
+                () -> MinecraftClient.getInstance().setScreen(OttoExtraSettingsScreen.create(parent)));
+    }
+
+    public OttoExtraMenuButton(int x, int y, int size, Text tooltip, Runnable action) {
         super(x, y, size, size, Text.empty());
-        this.parent = parent;
-        setTooltip(Tooltip.of(Text.translatable("ottoextra.menu.settings")));
+        this.action = action;
+        setTooltip(Tooltip.of(tooltip));
     }
 
     @Override
     public void onPress(AbstractInput input) {
-        MinecraftClient.getInstance().setScreen(new OttoExtraSettingsScreen(parent));
+        action.run();
     }
 
     @Override

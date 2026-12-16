@@ -1,5 +1,7 @@
 package de.ottoextra.rpnames.model;
 
+import de.ottoextra.rpnames.title.ApiStateCategory;
+
 import java.util.regex.Pattern;
 
 public final class LocalRpProfile {
@@ -14,6 +16,10 @@ public final class LocalRpProfile {
     public String accountName;
     public String rpName = UNKNOWN_NAME;
     public String title = "";
+    /** Ordering of title observations within this store lifetime. Never persisted as a title lock. */
+    public transient volatile long titleRevision;
+    /** Zuletzt von der Spieler-API gelieferter Stand. */
+    public String apiState = "";
     public String titleGroup = "";
     public KnowledgeState knowledgeState = KnowledgeState.SEEN;
     public RpNameSource source = RpNameSource.SEEN_ONLINE;
@@ -23,6 +29,8 @@ public final class LocalRpProfile {
     /** Zeigt nach einem Server-Reset den rohen Servertitel statt einer Katalogvariante. */
     public boolean rawTitleDisplay = false;
     public boolean favorite = false;
+    /** Persönliche Beziehung zur Person; nur der Nutzer ändert sie, Importe fassen sie nie an. */
+    public Relation relation = Relation.NONE;
     public String notes = "";
 
     public String apiConflict;
@@ -41,7 +49,11 @@ public final class LocalRpProfile {
     public long lastUpdatedAt;
 
     public boolean hasRpName() {
-        return rpName != null && !rpName.isBlank() && !UNKNOWN_NAME.equalsIgnoreCase(rpName);
+        return isKnownRpName(rpName);
+    }
+
+    public static boolean isKnownRpName(String name) {
+        return name != null && !name.isBlank() && !UNKNOWN_NAME.equalsIgnoreCase(name.trim());
     }
 
     public boolean hasTitle() {
@@ -65,6 +77,13 @@ public final class LocalRpProfile {
         if (titleGroup == null) {
             titleGroup = "";
         }
+        if (apiState == null) {
+            apiState = "";
+        }
+        // Frühere Versionen speicherten den API-Stand irrtümlich als Titelgruppe.
+        if (apiState.isBlank() && ApiStateCategory.isKnown(titleGroup)) {
+            apiState = titleGroup.trim();
+        }
         if (knowledgeState == null) {
             knowledgeState = hasRpName() ? KnowledgeState.HEARD_NAME : KnowledgeState.SEEN;
         }
@@ -76,6 +95,9 @@ public final class LocalRpProfile {
         }
         if (notes == null) {
             notes = "";
+        }
+        if (relation == null) {
+            relation = Relation.NONE;
         }
     }
 

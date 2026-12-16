@@ -6,6 +6,7 @@ import de.ottoextra.map.LehenPolygonStore;
 import de.ottoextra.map.MapOverlayRenderer;
 import de.ottoextra.map.PoliticalOverlay;
 import de.ottoextra.regions.RegionsServices;
+import de.ottoextra.regions.CurrentFief;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
@@ -101,6 +102,7 @@ public final class FollowingScreen extends Screen {
             rebuildRows();
         });
         addDrawableChild(searchField);
+        de.ottoextra.ui.complete.TabCompletion.attach(searchField, de.ottoextra.ui.complete.TabCompletionSources::gefolgeAndLehen);
 
         hierarchyButton = ButtonWidget.builder(hierarchyLabel(), b -> {
             hierarchy = !hierarchy;
@@ -205,8 +207,7 @@ public final class FollowingScreen extends Screen {
         String gefolge = PoliticalOverlay.displayNameFor(f.name());
         String rank = f.rank_name() == null ? "" : f.rank_name();
         String regionId = f.region_id();
-        String lehen = f.region_name() != null && !f.region_name().isBlank()
-                ? f.region_name() : (regionId != null ? lehenName(regionId) : "");
+        String lehen = CurrentFief.name(RegionsServices.data(), f);
         if (matches(q, gefolge, lehen, rank)) {
             rows.add(new Row(depth, f.name(), f.name(), rootName, regionId, f, gefolge, rank, lehen));
         }
@@ -259,6 +260,7 @@ public final class FollowingScreen extends Screen {
         var d = RegionsServices.data();
         if (d != null && key != null) {
             var r = d.regionByName(key).orElse(null);
+            if (r != null && r.name_override() != null && !r.name_override().isBlank()) return r.name_override();
             if (r != null && r.name() != null && !r.name().isBlank()) {
                 return r.name();
             }

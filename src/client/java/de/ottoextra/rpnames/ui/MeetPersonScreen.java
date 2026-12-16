@@ -2,6 +2,7 @@ package de.ottoextra.rpnames.ui;
 
 import de.ottoextra.rpnames.RpNamesServices;
 import de.ottoextra.rpnames.store.LocalRpIdentityStore;
+import de.ottoextra.rpnames.title.TitleColorResolver;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -9,6 +10,11 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
 
+/**
+ * Old "Person kennenlernen" dialog. It is no longer opened: name clicks and the meet flow open the
+ * people book ({@link RpNamesPeopleBookScreen#openForMeet}) instead. Its prefill rules
+ * ({@link #localPrefill}, {@link #apiPrefill}) are still used by the book.
+ */
 public final class MeetPersonScreen extends Screen {
 
     private static final net.minecraft.util.Identifier EDIT_ICON =
@@ -95,6 +101,7 @@ public final class MeetPersonScreen extends Screen {
             nameField.setMaxLength(48);
             nameField.setText(prefillName);
             addDrawableChild(nameField);
+            de.ottoextra.ui.complete.TabCompletion.attach(nameField, de.ottoextra.ui.complete.TabCompletionSources::rpNames);
             y += 26;
             addDrawableChild(ButtonWidget.builder(Text.translatable("ottoextra.rpbook.save"),
                     b -> save(nameField.getText().trim(), titleField.getText().trim()))
@@ -123,21 +130,24 @@ public final class MeetPersonScreen extends Screen {
     }
 
     private void loadPrefill() {
-        if (hasApiPrefill) {
-            String name = apiPrefillName == null ? "" : apiPrefillName.trim();
-            String title = apiPrefillTitle == null ? "" : apiPrefillTitle.trim();
-            if (name.isBlank()) {
-                title = "";
-            }
-            prefillName = name;
-            prefillTitle = RpNamesServices.canonicalTitle(title);
-            return;
-        }
+        Prefill prefill = hasApiPrefill
+                ? apiPrefill(apiPrefillName, apiPrefillTitle) : localPrefill(account, uuid);
+        prefillName = prefill.name();
+        prefillTitle = prefill.title();
+    }
 
+    record Prefill(String name, String title) { }
+
+    static Prefill apiPrefill(String apiName, String apiTitle) {
+        String name = de.ottoextra.rpnames.model.LocalRpProfile.isKnownRpName(apiName) ? apiName.trim() : "";
+        String title = apiTitle == null ? "" : apiTitle.trim();
+        return new Prefill(name, RpNamesServices.canonicalTitle(name.isBlank() ? "" : title));
+    }
+
+    static Prefill localPrefill(String account, String uuid) {
         RpNamesServices.MeetSuggestion s = RpNamesServices.meetSuggestion(account);
-        var p = RpNamesServices.store() != null
-                ? RpNamesServices.store().findByName(account).orElse(null) : null;
-        String name = s != null && s.rpName() != null && !s.rpName().isBlank() ? s.rpName()
+        var p = RpNamesServices.displayProfile(uuid, account).orElse(null);
+        String name = s != null && de.ottoextra.rpnames.model.LocalRpProfile.isKnownRpName(s.rpName()) ? s.rpName()
                 : (p != null && p.hasRpName() ? p.rpName : "");
 
         String title = s != null && s.title() != null && !s.title().isBlank() ? s.title()
@@ -146,9 +156,7 @@ public final class MeetPersonScreen extends Screen {
         if (name.isBlank()) {
             title = "";
         }
-        prefillName = name;
-
-        prefillTitle = RpNamesServices.canonicalTitle(title);
+        return new Prefill(name, RpNamesServices.canonicalTitle(title));
     }
 
     private String liveName() {
@@ -171,23 +179,26 @@ public final class MeetPersonScreen extends Screen {
     }
 
     private void save(String rp, String title) {
+        saveIdentity(account, uuid, rp, title);
+        close();
+    }
+
+    static void saveIdentity(String account, String uuid, String rp, String title) {
         LocalRpIdentityStore store = RpNamesServices.store();
         if (store == null || account == null || account.isBlank()) {
-            close();
             return;
         }
         final String rpName = rp == null ? "" : rp.trim();
         final String t = title == null ? "" : title.trim();
-        store.ensureSeen(account, uuid, de.ottoextra.rpnames.model.RpNameSource.MANUAL_EDIT);
+        var previous = RpNamesServices.displayProfile(uuid, account).orElse(null);
 
-        store.updateManual(account, p -> {
+        store.updateManual(account, previous == null ? uuid : previous.uuid, p -> {
             if (!rpName.isEmpty()) {
                 p.rpName = rpName;
             }
             p.title = t;
-        }, true);
-
-        close();
+        }, previous != null && (previous.locked
+                || previous.knowledgeState == de.ottoextra.rpnames.model.KnowledgeState.MANUAL_LOCKED));
     }
 
     private void ensureEntity() {
@@ -215,8 +226,14 @@ public final class MeetPersonScreen extends Screen {
                                         java.nio.charset.StandardCharsets.UTF_8));
                 profile = new com.mojang.authlib.GameProfile(id, account);
             }
+            final java.util.UUID previewUuid = profile.id();
+            final String previewAccount = profile.name();
             net.minecraft.client.network.OtherClientPlayerEntity dummy =
-                    new net.minecraft.client.network.OtherClientPlayerEntity(client.world, profile);
+                    new net.minecraft.client.network.OtherClientPlayerEntity(client.world, profile) {
+                        @Override public net.minecraft.entity.player.SkinTextures getSkin() {
+                            return de.ottoextra.chat.ChatHeads.skinForUuid(previewUuid, previewAccount);
+                        }
+                    };
             dummy.getDataTracker().set(
                     de.ottoextra.mixin.PlayerCustomizationAccessor.ottoextra$customization(),
                     (byte) 0x7F);
@@ -252,25 +269,15 @@ public final class MeetPersonScreen extends Screen {
 
     private int titleColorArgb(String title) {
         var catalog = RpNamesServices.catalog();
-        var p = RpNamesServices.store() != null
-                ? RpNamesServices.store().findByName(account).orElse(null) : null;
-        String catalogColor = catalog != null
-                ? catalog.titleColor(title).orElse(null) : null;
-        String groupColor = RpNamesServices.titles() != null
-                ? RpNamesServices.titles().find(title).map(r -> r.group().titleColor).orElse(null)
-                : null;
-        String fallback = catalog != null ? catalog.fallbackTitleColor() : "#a17f5f";
-
+        var p = RpNamesServices.displayProfile(uuid, account).orElse(null);
         String pers = p != null ? p.colors.nametagTitleColor : null;
-        String hex = RpNamesServices.titleOverridesColor(title)
-                ? firstNonBlank(catalogColor, firstNonBlank(pers, firstNonBlank(groupColor, fallback)))
-                : firstNonBlank(pers, firstNonBlank(catalogColor, firstNonBlank(groupColor, fallback)));
+        String hex = TitleColorResolver.resolve(p, pers, title,
+                catalog, RpNamesServices.titles());
         return argb(hex, 0xFFD2BF6A);
     }
 
     private int nameColorArgb() {
-        var p = RpNamesServices.store() != null
-                ? RpNamesServices.store().findByName(account).orElse(null) : null;
+        var p = RpNamesServices.displayProfile(uuid, account).orElse(null);
         String hex = RpNamesServices.rpNameColor(
                 p != null ? p.colors.nametagNameColor : null, liveTitle());
         return argb(hex, 0xFFC7A87F);
