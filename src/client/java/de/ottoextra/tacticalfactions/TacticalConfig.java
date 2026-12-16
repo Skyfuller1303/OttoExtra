@@ -29,6 +29,8 @@ public final class TacticalConfig {
     private static TacticalConfig active;
 
     public int schemaVersion = CURRENT_SCHEMA;
+    /** Separate opt-in so saved combat/HUD preferences cannot activate these features on upgrade. */
+    public boolean tacticsEnabled = false;
     public boolean combatMode = false;
     public boolean showPlayerNames = true;
     public boolean politicalColors = true;
@@ -60,6 +62,14 @@ public final class TacticalConfig {
      * during {@link #repair()} and is then set to null, so it is never written again.
      */
     public Map<String, String> playerLoginAlerts;
+
+    public boolean combatActive() {
+        return tacticsEnabled && combatMode;
+    }
+
+    public boolean squadHudActive() {
+        return tacticsEnabled && squadHudEnabled;
+    }
 
     public static synchronized TacticalConfig active() {
         if (active == null) active = load(defaultPath());
@@ -95,8 +105,8 @@ public final class TacticalConfig {
         save(defaultPath());
     }
 
-    synchronized void save(Path file) {
-        if (file == null) return;
+    synchronized boolean save(Path file) {
+        if (file == null) return false;
         try {
             Files.createDirectories(file.getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
@@ -107,7 +117,9 @@ public final class TacticalConfig {
             } catch (IOException ignored) {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
+            return true;
         } catch (IOException ignored) {
+            return false;
         }
     }
 

@@ -56,6 +56,14 @@ public final class LocalRpProfile {
         return name != null && !name.isBlank() && !UNKNOWN_NAME.equalsIgnoreCase(name.trim());
     }
 
+    public boolean isProfileLocked() {
+        return locked || knowledgeState == KnowledgeState.MANUAL_LOCKED;
+    }
+
+    public boolean isTitleProtected() {
+        return titleLocked || isProfileLocked();
+    }
+
     public boolean hasTitle() {
         return title != null && !title.isBlank();
     }

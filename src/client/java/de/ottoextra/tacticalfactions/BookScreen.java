@@ -39,6 +39,8 @@ abstract class BookScreen extends Screen {
 
     record SideDef(String id, Text label, int color) { }
 
+    private record TopBox(Tab tab, Box box) { }
+
     private record SideBox(SideDef def, Box box, int x0, int x1) { }
 
     static final int BOOK_W = 182;
@@ -64,7 +66,7 @@ abstract class BookScreen extends Screen {
     private int compLeft;
     private int compRight;
 
-    private final List<Box> topBoxes = new ArrayList<>();
+    private final List<TopBox> topBoxes = new ArrayList<>();
     private final List<SideBox> sideBoxes = new ArrayList<>();
     private final List<ClickableWidget> pageWidgets = new ArrayList<>();
     private final List<ClickableWidget> leafWidgets = new ArrayList<>();
@@ -208,9 +210,10 @@ abstract class BookScreen extends Screen {
         topBoxes.clear();
         int x = bx + 18;
         for (Tab t : Tab.values()) {
+            if (t != Tab.POLITIK && !TacticalFactions.config().tacticsEnabled) continue;
             int w = textRenderer.getWidth(Text.translatable(t.key)) + 10;
             int len = t == tab ? 22 : 17;
-            topBoxes.add(new Box(x, by - len, w, len + 6));
+            topBoxes.add(new TopBox(t, new Box(x, by - len, w, len + 6)));
             x += w + 4;
         }
         sideBoxes.clear();
@@ -258,10 +261,9 @@ abstract class BookScreen extends Screen {
         if (click.button() == 0) {
             double mx = click.x();
             double my = click.y();
-            Tab[] tabs = Tab.values();
-            for (int k = 0; k < topBoxes.size(); k++) {
-                if (topBoxes.get(k).has(mx, my)) {
-                    switchTab(tabs[k]);
+            for (TopBox top : topBoxes) {
+                if (top.box().has(mx, my)) {
+                    switchTab(top.tab());
                     return true;
                 }
             }
@@ -278,6 +280,7 @@ abstract class BookScreen extends Screen {
 
     private void switchTab(Tab target) {
         if (target == tab || client == null) return;
+        if (target != Tab.POLITIK && !TacticalFactions.config().tacticsEnabled) return;
         beforeLeave();
         client.setScreen(switch (target) {
             case POLITIK -> new PoliticsScreen(parent);
@@ -313,14 +316,13 @@ abstract class BookScreen extends Screen {
             ctx.fill(pageX() + i, pageY() + 1, pageX() + i + 1, pageY() + pageH() - 1,
                     OttonienTheme.shade(OttonienTheme.PA, .88 + i * .03));
         }
-        Tab[] tabs = Tab.values();
-        for (int k = 0; k < tabs.length; k++) {
-            boolean active = tabs[k] == tab;
-            Box box = topBoxes.get(k);
+        for (TopBox top : topBoxes) {
+            boolean active = top.tab() == tab;
+            Box box = top.box();
             int len = active ? 22 : 17;
             OttonienTheme.ribbon(ctx, box.x(), by - len, by + 6, box.w(),
-                    active ? tabs[k].color : OttonienTheme.shade(tabs[k].color, .85));
-            ctx.drawText(textRenderer, Text.translatable(tabs[k].key), box.x() + 5, by - len + 5,
+                    active ? top.tab().color : OttonienTheme.shade(top.tab().color, .85));
+            ctx.drawText(textRenderer, Text.translatable(top.tab().key), box.x() + 5, by - len + 5,
                     active ? OttonienTheme.LABEL : OttonienTheme.LABEL_MUTED, false);
         }
         for (SideBox side : sideBoxes) {

@@ -208,7 +208,7 @@ public final class TablistRelations {
 
     private static boolean active() {
         try {
-            return TacticalFactions.config().combatMode
+            return TacticalFactions.config().combatActive()
                     && OttoExtraGate.isOnOttonien(MinecraftClient.getInstance());
         } catch (RuntimeException ignored) {
             return false;

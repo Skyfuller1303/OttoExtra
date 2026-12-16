@@ -21,6 +21,7 @@ public final class MapOverlayRenderer {
     private static final int COL_NAME_SECONDARY = 0xFFB9AC8C;
     private static final int COL_NAME_SHADOW = 0xFF1A1208;
 
+    private static final MapBorderMesh BORDERS = new MapBorderMesh();
     private static final double CULL_MARGIN = 256.0;
 
     private MapOverlayRenderer() {
@@ -43,9 +44,6 @@ public final class MapOverlayRenderer {
         double qMinZ = view.worldMinZ() - CULL_MARGIN;
         double qMaxZ = view.worldMaxZ() + CULL_MARGIN;
 
-        double playerX = client.player != null ? client.player.getX() : Double.NaN;
-        double playerZ = client.player != null ? client.player.getZ() : Double.NaN;
-
         double eff = view.effScale();
         float indFade = fadeIn(eff, cfg.nameMinScale);
         float nameAlpha = cfg.showNames ? indFade : 0f;
@@ -67,16 +65,10 @@ public final class MapOverlayRenderer {
             float styleScale = (float) Math.max(0.22, Math.min(1.0, eff / 0.35));
 
             borderCol = withAlpha(borderCol, 0.5f + 0.5f * styleScale * styleScale);
-            for (BorderSegment seg : LehenPolygonStore.segments()) {
-                if (!seg.intersects(qMinX, qMinZ, qMaxX, qMaxZ)) {
-                    continue;
-                }
-                drawSegment(ctx,
-                        view.screenX(seg.x1()), view.screenY(seg.z1()),
-                        view.screenX(seg.x2()), view.screenY(seg.z2()),
-                        view.width(), view.height(),
-                        borderCol, width, styleScale, cfg);
-            }
+            int dash = Math.max(2, Math.round(cfg.dashLengthPx * styleScale));
+            int gap = cfg.dashedBorders && cfg.dashGapPx > 0 ? Math.max(1, Math.round(cfg.dashGapPx * styleScale)) : 0;
+            BORDERS.update(LehenPolygonStore.segments(), view, width, dash, gap);
+            BORDERS.draw(ctx, borderCol);
         }
 
         if (cfg.showNpcVillages) {
@@ -130,66 +122,6 @@ public final class MapOverlayRenderer {
             }
         }
         return null;
-    }
-
-    private static void drawSegment(DrawContext ctx, float x1, float y1, float x2, float y2,
-                                    int viewW, int viewH, int color, int widthPx,
-                                    float styleScale, OttoExtraConfig.Map cfg) {
-
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        double t0 = 0;
-        double t1 = 1;
-        double[] p = {-dx, dx, -dy, dy};
-        double[] q = {x1 + 8, viewW + 8 - x1, y1 + 8, viewH + 8 - y1};
-        for (int k = 0; k < 4; k++) {
-            if (p[k] == 0) {
-                if (q[k] < 0) {
-                    return;
-                }
-            } else {
-                double r = q[k] / p[k];
-                if (p[k] < 0) {
-                    if (r > t1) {
-                        return;
-                    }
-                    if (r > t0) {
-                        t0 = r;
-                    }
-                } else {
-                    if (r < t0) {
-                        return;
-                    }
-                    if (r < t1) {
-                        t1 = r;
-                    }
-                }
-            }
-        }
-        float cx1 = (float) (x1 + t0 * dx);
-        float cy1 = (float) (y1 + t0 * dy);
-        float len = (float) ((t1 - t0) * Math.sqrt(dx * dx + dy * dy));
-        if (len < 0.5f) {
-            return;
-        }
-
-        Matrix3x2fStack m = ctx.getMatrices();
-        m.pushMatrix();
-        m.translate(cx1, cy1);
-        m.rotate((float) Math.atan2(dy, dx));
-        int half = widthPx / 2;
-        if (cfg.dashedBorders && cfg.dashGapPx > 0) {
-            int dash = Math.max(2, Math.round(cfg.dashLengthPx * styleScale));
-            int gap = Math.max(1, Math.round(cfg.dashGapPx * styleScale));
-            int step = dash + gap;
-            for (float s = 0; s < len; s += step) {
-                int end = Math.round(Math.min(s + dash, len));
-                ctx.fill(Math.round(s), -half, end, -half + widthPx, color);
-            }
-        } else {
-            ctx.fill(0, -half, Math.round(len) + 1, -half + widthPx, color);
-        }
-        m.popMatrix();
     }
 
     private static void drawLabel(DrawContext ctx, TextRenderer tr, XaeroMapBridge.View view,

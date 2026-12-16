@@ -19,6 +19,17 @@ class RpNamesModuleTest {
     }
 
     @Test
+    void profileLockAlsoPreventsRawTitleUpdates() {
+        var module = new RpNamesModule();
+        var profile = new de.ottoextra.rpnames.model.LocalRpProfile();
+        profile.locked = true;
+        assertFalse(module.changedTablistTitle(profile, "Graf"));
+        profile.locked = false;
+        profile.titleRevision = 1;
+        assertTrue(module.changedTablistTitle(profile, "Graf"));
+    }
+
+    @Test
     void unchangedTablistDoesNotReapplyAnOldTitleAfterChatUpdates() {
         var module = new RpNamesModule();
         var profile = new de.ottoextra.rpnames.model.LocalRpProfile();

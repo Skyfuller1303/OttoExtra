@@ -8,6 +8,7 @@
     "HiddenMenuCheckMixin",
     "ChatHudMixin",
     "ChatHudAccessor",
+    "DrawContextAccessor",
     "BossBarHudAccessor",
     "PlayerListEntryMixin",
     "PlayerListEntryAccessor",

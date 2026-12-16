@@ -31,9 +31,22 @@ public final class TacticalFactionsAddon implements OttoExtraAddon {
         var module = registry.module("tacticalfactions", "ottoextra_tacticalfactions.module",
                 "ottoextra_tacticalfactions.module.desc");
         var base = SettingsRegistry.tab(module, "ottoextra.set.tab.base");
+        var book = SettingsRegistry.Option.action("ottoextra_tacticalfactions.option.book", "tactical.openBook", () -> {
+            MinecraftClient client = MinecraftClient.getInstance();
+            client.setScreen(new PoliticsScreen(client.currentScreen));
+        });
+        // Keep the politics book accessible. The defaults registry still needs all option defaults.
+        if (persist && !config.tacticsEnabled) {
+            SettingsRegistry.card(base, "ottoextra_tacticalfactions.book.title",
+                    "ottoextra_tacticalfactions.command.disabled", book);
+            return;
+        }
         List<SettingsRegistry.Option> combatOptions = new ArrayList<>();
         combatOptions.add(SettingsRegistry.Option.bool("ottoextra_tacticalfactions.option.combat", "tactical.combatMode",
-                () -> config.combatMode, value -> { config.combatMode = value; save.run(); }));
+                () -> config.combatActive(), value -> {
+                    if (persist) TacticalFactionsClient.setCombatMode(value);
+                    else config.combatMode = value;
+                }));
         combatOptions.add(SettingsRegistry.Option.bool("ottoextra_tacticalfactions.option.names", "tactical.showPlayerNames",
                 () -> config.showPlayerNames, value -> { config.showPlayerNames = value; save.run(); }));
         combatOptions.add(SettingsRegistry.Option.bool("ottoextra_tacticalfactions.option.colors", "tactical.politicalColors",
@@ -50,10 +63,7 @@ public final class TacticalFactionsAddon implements OttoExtraAddon {
         combatOptions.add(SettingsRegistry.Option.bool("ottoextra_tacticalfactions.option.retaliationMarkers",
                 "tactical.retaliationMarkers", () -> config.retaliationMarkers,
                 value -> { config.retaliationMarkers = value; save.run(); }));
-        combatOptions.add(SettingsRegistry.Option.action("ottoextra_tacticalfactions.option.book", "tactical.openBook", () -> {
-            MinecraftClient client = MinecraftClient.getInstance();
-            client.setScreen(new PoliticsScreen(client.currentScreen));
-        }));
+        combatOptions.add(book);
         SettingsRegistry.card(base, "ottoextra_tacticalfactions.card.combat",
                 BuildVariant.friendlyFireProtectionAvailable()
                         ? "ottoextra_tacticalfactions.card.combat.desc.protection"
@@ -76,14 +86,14 @@ public final class TacticalFactionsAddon implements OttoExtraAddon {
 
     @Override
     public List<de.ottoextra.ui.hudlayout.HudLayoutElement> hudLayoutElements() {
-        return List.of(new SquadHudLayoutElement());
+        return TacticalFactions.config().tacticsEnabled ? List.of(new SquadHudLayoutElement()) : List.of();
     }
 
     @Override
     public NametagPresentation processNametag(NametagContext context, NametagPresentation current) {
         TacticalConfig config = TacticalFactions.config();
         MinecraftClient client = MinecraftClient.getInstance();
-        if (!config.combatMode || !context.onlinePlayer() || !OttoExtraGate.isOnOttonien(client)) return current;
+        if (!config.combatActive() || !context.onlinePlayer() || !OttoExtraGate.isOnOttonien(client)) return current;
 
         Resolution resolution = TacticalFactions.politics().resolve(context.playerUuid(), context.accountName());
         Text name = current.name() != null ? current.name() : context.vanillaName();

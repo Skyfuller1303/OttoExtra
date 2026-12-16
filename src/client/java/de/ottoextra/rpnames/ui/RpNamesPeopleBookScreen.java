@@ -89,6 +89,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
     private TextFieldWidget rpNameField;
     private TextFieldWidget titleField;
     private String loadedTitle = "";
+    private String loadedProfileTitle = "";
     private TextFieldWidget notesField;
     private InkCheckbox lockCheckbox;
     private InkCheckbox titleLockCheckbox;
@@ -557,7 +558,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
         loadingPerson = true;
         if (!name.isEmpty()) {
             rpNameField.setText(name);
-            titleField.setText(title == null ? "" : title);
+            if (!p.isTitleProtected()) titleField.setText(title == null ? "" : title);
         }
         loadingPerson = false;
         statusLine = Text.translatable(name.isEmpty() ? "ottoextra.rpbook.meet.hint_empty"
@@ -571,17 +572,12 @@ public final class RpNamesPeopleBookScreen extends Screen {
                 && meetAccount.equalsIgnoreCase(selected.accountName);
     }
 
-    /**
-     * "Ja, kenne ich": saves the shown name and title in one click like the old meet dialog
-     * ({@link MeetPersonScreen#saveIdentity}, which keeps an existing lock) and returns to chat.
-     */
+    /** "Ja, kenne ich" saves the same fields and explicit locks as the regular save button. */
     private void acceptMeet() {
         if (!meetActive() || !LocalRpProfile.isKnownRpName(rpNameField.getText().trim())) {
             return;
         }
-        MeetPersonScreen.saveIdentity(selected.accountName, selected.uuid,
-                rpNameField.getText().trim(), titleField.getText().trim());
-        personDirty = false;
+        savePerson();
         meetAccount = null;
         close();
     }
@@ -654,7 +650,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
             titleAutofill = null;
             titleField.setSuggestion("");
             String typed = s.trim();
-            if (typed.isEmpty()) {
+            if (loadingPerson || typed.isEmpty() || !titleField.isFocused()) {
                 return;
             }
             String lower = typed.toLowerCase(Locale.ROOT);
@@ -1065,11 +1061,12 @@ public final class RpNamesPeopleBookScreen extends Screen {
         }
         loadingPerson = true;
         rpNameField.setText(profile.hasRpName() ? profile.rpName : "");
-        titleField.setText(profile.title == null ? "" : profile.title);
+        loadedProfileTitle = profile.title;
+        titleField.setText(loadedProfileTitle == null ? "" : loadedProfileTitle);
         loadedTitle = titleField.getText().trim();
         forceRawTitleDisplay = profile.rawTitleDisplay;
         notesField.setText(profile.notes == null ? "" : profile.notes);
-        if (lockCheckbox.isChecked() != profile.locked) {
+        if (lockCheckbox.isChecked() != profile.isProfileLocked()) {
             lockCheckbox.onPress(null);
         }
         if (titleLockCheckbox.isChecked() != profile.titleLocked) {
@@ -1098,6 +1095,16 @@ public final class RpNamesPeopleBookScreen extends Screen {
     private void markPersonDirty() {
         if (!loadingPerson && tab == Tab.PEOPLE && selected != null) {
             personDirty = true;
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        // Reflect server updates in the open book without discarding unfinished edits.
+        if (tab == Tab.PEOPLE && selected != null && !personDirty && !meetActive()
+                && !java.util.Objects.equals(loadedProfileTitle, selected.title)) {
+            select(selected);
         }
     }
 
@@ -1195,15 +1202,10 @@ public final class RpNamesPeopleBookScreen extends Screen {
         boolean showTab = selected.showInTablist;
         boolean showTag = selected.showInNametag;
         boolean lock = lockCheckbox.isChecked();
-        // The server tablist and API keep re-sending their own title and overwrite unlocked titles.
-        // A title the user changed here therefore locks itself, or the edit would silently revert.
-        // A server refresh while the book is open is not an edit of the title field.
+        // Saving a suggestion or editing a title never checks "Titel fest".
+        // Keep a newer server observation if only other fields were edited.
         boolean titleEdited = !title.equals(loadedTitle);
-        if (!title.isEmpty() && titleEdited && !titleLockCheckbox.isChecked()) {
-            loadingPerson = true;
-            titleLockCheckbox.onPress(null);
-            loadingPerson = false;
-        }
+        boolean titleLocked = titleLockCheckbox.isChecked();
         LocalRpProfile updated = store.updateManual(selected.accountName, selected.uuid, p -> {
             p.rpName = rpName.isEmpty() ? LocalRpProfile.UNKNOWN_NAME : rpName;
             if (titleEdited || title.equals(p.title)) {
@@ -1211,7 +1213,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
                 p.rawTitleDisplay = forceRawTitleDisplay;
                 p.titleGroup = group;
             }
-            p.titleLocked = titleLockCheckbox.isChecked();
+            p.titleLocked = titleLocked;
             p.notes = notes;
             p.colors.chatTitleColor = hex[0];
             p.colors.chatNameColor = hex[1];
@@ -1249,7 +1251,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
             store.updateManual(selected.accountName, selected.uuid, p -> {
                 p.rpName = apiName;
                 p.apiConflict = null;
-            }, selected.locked);
+            }, selected.isProfileLocked());
         } else {
             selected.apiConflict = null;
             store.saveSoon();

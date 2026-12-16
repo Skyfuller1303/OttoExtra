@@ -29,6 +29,10 @@ public final class MinimapBannerOverlay {
 
     private static boolean disabled = false;
 
+    private record Labels(de.ottoextra.regions.RegionDataService data, long revision,
+                          de.ottoextra.regions.RegionState message, String key, boolean top, String[] values) {}
+    private static Labels lastLabels;
+
     private MinimapBannerOverlay() {
     }
 
@@ -153,6 +157,19 @@ public final class MinimapBannerOverlay {
 
     private static String[] nameAndState(String polyKey, boolean liegeTop) {
         var data = de.ottoextra.regions.RegionsServices.data();
+        long revision = data == null ? 0L : data.labelRevision();
+        var current = RegionMessageService.current();
+        var last = lastLabels;
+        if (last != null && last.data == data && last.revision == revision && last.message == current
+                && last.key.equals(polyKey) && last.top == liegeTop) return last.values;
+        String[] result = resolveLabels(data, current, polyKey, liegeTop);
+        lastLabels = new Labels(data, revision, current, polyKey, liegeTop, result);
+        return result;
+    }
+
+    private static String[] resolveLabels(de.ottoextra.regions.RegionDataService data,
+                                          de.ottoextra.regions.RegionState current,
+                                          String polyKey, boolean liegeTop) {
         String apiName = null;
         String apiState = null;
         String apiFaction = null;
@@ -182,7 +199,6 @@ public final class MinimapBannerOverlay {
                         ref -> data.regionByName(ref).orElse(null)));
             }
         }
-        var current = RegionMessageService.current();
         if (current != null && current.regionName() != null && !current.regionName().isBlank()) {
 
             boolean matches = apiName == null

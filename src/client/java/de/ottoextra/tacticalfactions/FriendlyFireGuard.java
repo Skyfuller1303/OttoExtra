@@ -28,6 +28,7 @@ public final class FriendlyFireGuard {
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) ->
                 shouldBlock(entity, FriendlyFirePolicy.WeaponKind.MELEE) ? ActionResult.FAIL : ActionResult.PASS);
         UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (!TacticalFactions.config().combatActive()) return ActionResult.PASS;
             ItemStack stack = player.getStackInHand(hand);
             FriendlyFirePolicy.WeaponKind weapon = weapon(stack);
             MinecraftClient client = MinecraftClient.getInstance();
@@ -55,6 +56,7 @@ public final class FriendlyFireGuard {
     }
 
     public static boolean shouldBlockRelease(ItemStack stack) {
+        if (!TacticalFactions.config().combatActive()) return false;
         FriendlyFirePolicy.WeaponKind weapon = weapon(stack);
         if (weapon != FriendlyFirePolicy.WeaponKind.BOW
                 && weapon != FriendlyFirePolicy.WeaponKind.TRIDENT) return false;
@@ -64,7 +66,7 @@ public final class FriendlyFireGuard {
     }
 
     private static boolean shouldBlock(Entity entity, FriendlyFirePolicy.WeaponKind weapon) {
-        if (!BuildVariant.friendlyFireProtectionAvailable()) return false;
+        if (!BuildVariant.friendlyFireProtectionAvailable() || !TacticalFactions.config().combatActive()) return false;
         MinecraftClient client = MinecraftClient.getInstance();
         TacticalConfig config = TacticalFactions.config();
         boolean online = entity instanceof PlayerEntity player && client.getNetworkHandler() != null
@@ -77,7 +79,7 @@ public final class FriendlyFireGuard {
                 .squadFor(entity.getUuid(), entity.getName().getString()) : null;
         boolean squadProtected = squad != null && squad.friendlyFireProtection;
         if (squadProtected) relation = Relation.ALLIED;
-        boolean block = FriendlyFirePolicy.blocks(config.combatMode,
+        boolean block = FriendlyFirePolicy.blocks(config.combatActive(),
                 OttoExtraGate.isOnOttonien(client), config.preventFriendlyFire || squadProtected,
                 config.protectNeutralPlayers, online && RetaliationMarkers.isMarked(entity.getUuid()), relation,
                 online ? FriendlyFirePolicy.TargetKind.ONLINE_PLAYER

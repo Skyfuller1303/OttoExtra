@@ -13,6 +13,7 @@ class SquadResolutionTest {
     private static final UUID EVE = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
 
     private static PoliticalStateService service(TacticalConfig config, boolean freshSnapshot) throws Exception {
+        config.tacticsEnabled = true;
         PoliticalStateService service = new PoliticalStateService(config);
         PlayerAffiliation eve = new PlayerAffiliation(EVE.toString(), "Eve_1", "enemy");
         PoliticalStateService.Snapshot snapshot = new PoliticalStateService.Snapshot(

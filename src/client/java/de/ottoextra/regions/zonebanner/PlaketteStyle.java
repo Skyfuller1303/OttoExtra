@@ -188,13 +188,14 @@ final class PlaketteStyle implements ZoneBannerStyle {
         int y2 = y + h;
         float bodyA = PLATE_ALPHA * a;
 
-        // Vertical gradient, one fill per row; the row between top and bottom stays at DARK_1.
-        int innerRows = h - 2;
-        for (int i = 0; i < innerRows; i++) {
-            float f = innerRows <= 1 ? 0f : (i / (float) (innerRows - 1)) * 2f - 1f; // -1 top .. 1 bottom
-            int c = f < 0 ? lerp(DARK_1, DARK_2, -f * GRADIENT_TOP) : lerp(DARK_1, DARK_0, f * GRADIENT_BOTTOM);
-            ctx.fill(x + 1, y + 1 + i, x2 - 1, y + 2 + i, ZoneBannerDraw.alpha(c, bodyA));
-        }
+        // Previously the vertical gradient used one fill per row. The midpoint between top and bottom stays at DARK_1.
+        // The two linear halves can be interpolated by the GPU.
+        int middle = y + h / 2;
+        int base = ZoneBannerDraw.alpha(DARK_1, bodyA);
+        ctx.fillGradient(x + 1, y + 1, x2 - 1, middle,
+                ZoneBannerDraw.alpha(lerp(DARK_1, DARK_2, GRADIENT_TOP), bodyA), base);
+        ctx.fillGradient(x + 1, middle, x2 - 1, y2 - 1, base,
+                ZoneBannerDraw.alpha(lerp(DARK_1, DARK_0, GRADIENT_BOTTOM), bodyA));
 
         // Inner bevel (top/left light, bottom/right dark), corners left to the outline diagonal.
         int light = ZoneBannerDraw.alpha(BEVEL_LIGHT, a);
@@ -217,8 +218,8 @@ final class PlaketteStyle implements ZoneBannerStyle {
     }
 
     /**
-     * Diagonal soft light band clipped to the plate interior. Each row gets per-pixel fills only
-     * where the band covers it, so the band never leaks outside the plate (no scissor needed).
+     * Diagonal soft light band clipped to the plate interior. The previous per-pixel fills covered
+     * each row without a scissor. A single scissor now confines the full band to the same interior.
      */
     private static void drawSheen(DrawContext ctx, int x, int y, int w, int h, float progress, float a) {
         int ix1 = x + 2, ix2 = x + w - 2;
@@ -230,19 +231,26 @@ final class PlaketteStyle implements ZoneBannerStyle {
         float centerX = start + (end - start) * progress;
         float midY = (iy1 + iy2) * 0.5f;
 
-        for (int row = iy1; row < iy2; row++) {
+        // Draw the same cosine profile in a sheared coordinate system. The scissor clips
+        // both ends of the sweep without hundreds of one-pixel GUI states per frame.
+        int half = (int) SHEEN_HALF_WIDTH;
+        int extent = (iy2 - iy1 + 1) / 2;
+        var matrices = ctx.getMatrices();
+        ctx.enableScissor(ix1, iy1, ix2, iy2);
+        matrices.pushMatrix();
+        try {
             // Top rows lean right ("/" shape).
-            float cx = centerX + (midY - (row + 0.5f)) * SHEEN_SLOPE;
-            int from = Math.max(ix1, (int) Math.floor(cx - SHEEN_HALF_WIDTH));
-            int to = Math.min(ix2, (int) Math.ceil(cx + SHEEN_HALF_WIDTH));
-            for (int col = from; col < to; col++) {
-                float d = Math.abs(col + 0.5f - cx) / SHEEN_HALF_WIDTH;
-                if (d >= 1f) continue;
-                float fall = 0.5f * (1f + (float) Math.cos(Math.PI * d));
-                int alpha = Math.round(255 * SHEEN_MAX_ALPHA * fall * a);
-                if (alpha <= 0) continue;
-                ctx.fill(col, row, col + 1, row + 1, (alpha << 24) | 0xFFFFFF);
+            matrices.mul(new org.joml.Matrix3x2f(SHEEN_SLOPE, -1, 1, 0, centerX, midY));
+            int previous = 0x00FFFFFF;
+            for (int i = -half; i < half; i++) {
+                float fall = 0.5f * (1f + (float) Math.cos(Math.PI * (i + 1) / half));
+                int next = (Math.round(255 * SHEEN_MAX_ALPHA * fall * a) << 24) | 0xFFFFFF;
+                ctx.fillGradient(-extent, i, extent, i + 1, previous, next);
+                previous = next;
             }
+        } finally {
+            matrices.popMatrix();
+            ctx.disableScissor();
         }
     }
 

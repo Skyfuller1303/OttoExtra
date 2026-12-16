@@ -50,7 +50,7 @@ class LocalRpIdentityStoreTest {
     }
 
     @Test
-    void serverGuiImportOverwritesServerValuesButNotManualOnes() {
+    void serverGuiRefreshesTitlesButKeepsManualNamesAndState() {
         LocalRpIdentityStore store = new LocalRpIdentityStore(false);
         store.importServerGui("Acc", "u-1", "Johann", "Schmied", null);
         store.importServerGui("Acc", "u-1", "Johann N.", "Großschmied", null);
@@ -70,22 +70,22 @@ class LocalRpIdentityStoreTest {
         assertEquals("Adel", edited.apiState);
         assertEquals(KnowledgeState.MANUAL, edited.knowledgeState);
         store.importServerGui("Other", "u-2", "Server Name", "Anderer Titel", "Klerus");
-        assertEquals("Server Titel", edited.title);
+        assertEquals("Anderer Titel", edited.title);
         assertEquals("Adel", edited.apiState);
     }
 
     @Test
-    void manualEditSurvivesLaterServerGuiImports() {
+    void manualNameSurvivesLaterServerGuiImportsWhileUnlockedTitleRefreshes() {
         LocalRpIdentityStore store = new LocalRpIdentityStore(false);
         store.importServerGui("Acc", "u-1", "Johann", "Schmied", "Gemein");
         store.updateManual("Acc", "u-1", p -> {
             p.rpName = "Hans";
             p.title = "Meister";
         }, false);
-        assertFalse(store.importServerGui("Acc", "u-1", "Johann", "Schmied", "Gemein"));
+        assertTrue(store.importServerGui("Acc", "u-1", "Johann", "Schmied", "Gemein"));
         LocalRpProfile p = store.find("u-1", "Acc").orElseThrow();
         assertEquals("Hans", p.rpName);
-        assertEquals("Meister", p.title);
+        assertEquals("Schmied", p.title);
     }
 
     @TempDir
@@ -235,6 +235,7 @@ class LocalRpIdentityStoreTest {
             store.learnIdentity("Player", "Servername", "Beobachteter Titel", "Adel",
                     de.ottoextra.rpnames.model.RpNameSource.SEEN_ONLINE);
             store.importApi("Player", null, "API-Name", "API-Titel", "Adlige");
+            store.importServerGui("Player", null, "Servername", "Server Titel", "Adlige");
             assertEquals("Mein Titel", profile.title);
             assertFalse(profile.locked);
             store.updateManual("Player", p -> p.titleLocked = false, false);
@@ -264,6 +265,10 @@ class LocalRpIdentityStoreTest {
             var profile = store.updateManual("Player", p -> { p.rpName = "Name"; p.title = "Alt"; }, true);
             assertTrue(profile.locked);
             assertFalse(store.updateTitleIfChanged("Player", null, "Blockiert"));
+            store.learnIdentity("Player", "Servername", "Ritter", "Adel", RpNameSource.LEARNED_FROM_CHAT);
+            store.importServerGui("Player", null, "Servername", "Herzog", "Adel");
+            assertEquals("Alt", profile.title);
+            assertEquals("Name", profile.rpName);
             store.updateManual("Player", p -> { }, false);
             assertFalse(profile.locked);
             assertEquals(KnowledgeState.MANUAL, profile.knowledgeState);

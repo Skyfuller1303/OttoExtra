@@ -216,18 +216,21 @@ public final class ActivityHudEditScreen extends Screen {
             ctx.fill(0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT, 0x78000000);
             ctx.drawTextWithShadow(textRenderer,
                     Text.translatable("ottoextra.activityHud.title"), 3, 2, 0xFFE8E8E8);
-            String[] names = {"Holdstewik", "Nordeck", "Ährstein", "Eden"};
-            for (int i = 0; i < names.length; i++) {
+            var data = RegionsServices.data();
+            var entries = data == null ? java.util.List.<RegionDataService.ActivityEntry>of() : data.activityEntries();
+            for (int i = 0; i < 4; i++) {
+                var entry = i < entries.size() ? entries.get(i) : null;
+                String name = entry == null ? "—" : de.ottoextra.map.PoliticalOverlay.displayNameFor(entry.displayName());
                 int rowY = 13 + i * 16;
                 ctx.fill(1, rowY, PREVIEW_WIDTH - 1, rowY + 16, 0x36000000);
                 ctx.fill(1, rowY + 1, 3, rowY + 15,
-                        i == 0 ? 0xFFFF5252 : 0xFFFFD54F);
+                        entry == null ? 0xFF888888 : entry.activityLevel() == 2 ? 0xFFFF5252 : 0xFFFFD54F);
                 ctx.fill(5, rowY + 2, 17, rowY + 14, 0xFF59462F);
-                ctx.drawTextWithShadow(textRenderer, names[i], 20, rowY + 3, 0xFFFFFFFF);
+                ctx.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(name, PREVIEW_WIDTH - 24),
+                        20, rowY + 3, 0xFFFFFFFF);
             }
-            String footer = RegionActivityHud.footerText(config.regions,
-                    System.currentTimeMillis() - 120_000L,
-                    System.currentTimeMillis());
+            String footer = data == null || data.activityUpdatedAtMs() <= 0L ? ""
+                    : RegionActivityHud.footerText(config.regions, data.activityUpdatedAtMs(), System.currentTimeMillis());
             if (!footer.isEmpty()) {
                 int footerX = Math.max(3,
                         PREVIEW_WIDTH - 3 - textRenderer.getWidth(footer));

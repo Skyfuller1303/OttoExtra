@@ -4,6 +4,11 @@ import java.util.Locale;
 
 public final class RegionNameKeys {
 
+    private static final java.util.regex.Pattern NON_KEY = java.util.regex.Pattern.compile("[^a-z0-9]");
+    private static final java.util.regex.Pattern UNSAFE_FILE = java.util.regex.Pattern.compile("[^A-Za-z0-9._-]+");
+    private static final java.util.regex.Pattern REPEATED = java.util.regex.Pattern.compile("_{2,}");
+    private static final java.util.regex.Pattern ENDS = java.util.regex.Pattern.compile("^_+|_+$");
+
     private RegionNameKeys() {
     }
 
@@ -13,7 +18,7 @@ public final class RegionNameKeys {
         }
         String s = foldUmlauts(value);
         s = s.toLowerCase(Locale.ROOT);
-        return s.replaceAll("[^a-z0-9]", "");
+        return NON_KEY.matcher(s).replaceAll("");
     }
 
     public static String sanitizeFileStem(String value) {
@@ -21,9 +26,9 @@ public final class RegionNameKeys {
             return "unknown";
         }
         String s = foldUmlauts(value);
-        s = s.replaceAll("[^A-Za-z0-9._-]+", "_");
-        s = s.replaceAll("_{2,}", "_");
-        s = s.replaceAll("^_+|_+$", "");
+        s = UNSAFE_FILE.matcher(s).replaceAll("_");
+        s = REPEATED.matcher(s).replaceAll("_");
+        s = ENDS.matcher(s).replaceAll("");
         return s.isBlank() ? "unknown" : s;
     }
 

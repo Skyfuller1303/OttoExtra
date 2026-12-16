@@ -2,12 +2,11 @@ package de.ottoextra.rpnames.store;
 
 import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.rpnames.RpNamesServices;
-import de.ottoextra.rpnames.ui.MeetPersonScreen;
 import de.ottoextra.rpnames.ui.RpNamesPeopleBookScreen;
+import de.ottoextra.ui.theme.InkCheckbox;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.CheckboxWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.text.Text;
@@ -23,13 +22,13 @@ public final class PeopleLockUiChecks {
             RpNamesServices.ensureInitialized(OttoExtraConfig.active().rpnames);
             var original = RpNamesServices.store();
             setStore(temporary);
-            c.setScreen(new MeetPersonScreen(null, "LockFixture", null, "Bekannter", "Knappe"));
+            RpNamesPeopleBookScreen.openForMeet(null, "LockFixture", null, "Bekannter", "Knappe");
             return original;
         });
         try {
             ctx.waitTick();
             ctx.runOnClient(c -> {
-                press(c.currentScreen, "ottoextra.meet.yes");
+                press(c.currentScreen, "ottoextra.rpbook.meet.yes");
                 var profile = temporary.findByName("LockFixture").orElseThrow();
                 require(!profile.locked && !profile.titleLocked, "Meeting a player locked their profile");
                 require(temporary.updateTitleIfChanged("LockFixture", null, "Ritter"), "Saved player cannot receive new title");
@@ -41,20 +40,30 @@ public final class PeopleLockUiChecks {
                 PeopleLockUiChecks.<TextFieldWidget>field(screen, "rpNameField").setText("Persönlicher Name");
                 PeopleLockUiChecks.<TextFieldWidget>field(screen, "titleField").setText("Freiherr");
                 PeopleLockUiChecks.<TextFieldWidget[]>field(screen, "colorFields")[1].setText("#123456");
-                require(!PeopleLockUiChecks.<CheckboxWidget>field(screen, "lockCheckbox").isChecked(), "Name/color edit enabled full lock");
-                require(!PeopleLockUiChecks.<CheckboxWidget>field(screen, "titleLockCheckbox").isChecked(), "Title edit enabled title lock");
+                require(!PeopleLockUiChecks.<InkCheckbox>field(screen, "lockCheckbox").isChecked(), "Name/color edit enabled full lock");
+                require(!PeopleLockUiChecks.<InkCheckbox>field(screen, "titleLockCheckbox").isChecked(), "Title edit enabled title lock");
                 press(screen, "ottoextra.rpbook.save");
                 var profile = temporary.findByName("LockFixture").orElseThrow();
                 require(!profile.locked && !profile.titleLocked, "Saving enabled a hidden lock");
                 temporary.importApi("LockFixture", null, "API Name", "Graf", "Adlige");
                 require(profile.title.equals("Graf") && profile.rpName.equals("Persönlicher Name"), "Unlocked title/name policy wrong");
-                c.setScreen(new RpNamesPeopleBookScreen(null, "LockFixture"));
+                screen.tick();
+                require(PeopleLockUiChecks.<TextFieldWidget>field(screen, "titleField").getText().equals("Graf"),
+                        "Open book did not reflect the API title");
+                PeopleLockUiChecks.<TextFieldWidget>field(screen, "notesField").setText("Notiz");
+                temporary.importServerGui("LockFixture", null, "Anderer Name", "Prior", "Klerus");
+                screen.tick();
+                press(screen, "ottoextra.rpbook.save");
+                require(profile.notes.equals("Notiz") && profile.title.equals("Prior") && !profile.titleLocked,
+                        "Pending notes rolled back a newer title");
+                require(field(screen, "titleAutofill") == null,
+                        "A saved title still showed an unaccepted completion");
             });
             ctx.waitTick();
             ctx.takeScreenshot("people-saved-without-locks");
             ctx.runOnClient(c -> {
                 // A checkbox alone must become dirty and persist when closing the book.
-                PeopleLockUiChecks.<CheckboxWidget>field(c.currentScreen, "titleLockCheckbox").onPress(null);
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "titleLockCheckbox").onPress(null);
                 c.currentScreen.close();
                 require(temporary.findByName("LockFixture").orElseThrow().titleLocked, "Title checkbox was not saved on close");
                 require(!temporary.updateTitleIfChanged("LockFixture", null, "Herzog"), "Explicit title lock was ignored");
@@ -63,25 +72,32 @@ public final class PeopleLockUiChecks {
             ctx.waitTick();
             ctx.takeScreenshot("people-explicit-title-lock");
             ctx.runOnClient(c -> {
-                PeopleLockUiChecks.<CheckboxWidget>field(c.currentScreen, "titleLockCheckbox").onPress(null);
-                PeopleLockUiChecks.<CheckboxWidget>field(c.currentScreen, "lockCheckbox").onPress(null);
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "titleLockCheckbox").onPress(null);
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "lockCheckbox").onPress(null);
                 c.currentScreen.close();
                 require(temporary.findByName("LockFixture").orElseThrow().locked, "Explicit profile lock was not saved");
-                // Saving through Meet must preserve an existing explicit lock.
-                c.setScreen(new MeetPersonScreen(null, "LockFixture", null, "Persönlicher Name", "Graf"));
-                press(c.currentScreen, "ottoextra.meet.yes");
-                require(temporary.findByName("LockFixture").orElseThrow().locked, "Meeting again cleared an existing lock");
+                require(!temporary.updateTitleIfChanged("LockFixture", null, "Herzog"),
+                        "Full profile lock did not protect the title");
                 c.setScreen(new RpNamesPeopleBookScreen(null, "LockFixture"));
-                PeopleLockUiChecks.<CheckboxWidget>field(c.currentScreen, "lockCheckbox").onPress(null);
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "lockCheckbox").onPress(null);
                 c.currentScreen.close();
                 require(!temporary.findByName("LockFixture").orElseThrow().locked, "Profile cannot be unlocked");
                 require(temporary.updateTitleIfChanged("LockFixture", null, "Herzog"), "Cleared locks still blocked title updates");
                 c.setScreen(new RpNamesPeopleBookScreen(null, "LockFixture"));
                 PeopleLockUiChecks.<TextFieldWidget>field(c.currentScreen, "titleField").setText("");
-                PeopleLockUiChecks.<CheckboxWidget>field(c.currentScreen, "titleLockCheckbox").onPress(null);
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "titleLockCheckbox").onPress(null);
                 c.currentScreen.close();
                 var profile = temporary.findByName("LockFixture").orElseThrow();
                 require(profile.titleLocked && profile.title.isEmpty(), "Explicit empty title lock was dropped");
+                RpNamesPeopleBookScreen.openForMeet(null, "MeetLock", null, "Bekannter", "Knappe");
+                PeopleLockUiChecks.<InkCheckbox>field(c.currentScreen, "titleLockCheckbox").onPress(null);
+                press(c.currentScreen, "ottoextra.rpbook.meet.yes");
+                var met = temporary.findByName("MeetLock").orElseThrow();
+                require(met.titleLocked && !met.locked && met.hasTitle(), "Meet ignored an explicit title lock");
+                RpNamesPeopleBookScreen.openForMeet(null, "MeetSave", null, "Bekannte", "Äbtissin");
+                press(c.currentScreen, "ottoextra.rpbook.save");
+                var suggested = temporary.findByName("MeetSave").orElseThrow();
+                require(suggested.hasTitle() && !suggested.titleLocked, "Saving a suggestion locked the title");
             });
         } finally {
             ctx.runOnClient(c -> { c.setScreen(null); setStore(previous); temporary.shutdown(); });

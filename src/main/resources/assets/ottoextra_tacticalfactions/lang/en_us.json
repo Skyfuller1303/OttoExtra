@@ -1,4 +1,7 @@
 {
+  "ottoextra_tacticalfactions.command.enabled": "Combat and Squad are available in the politics book. Use /ottoextra taktik off to disable them.",
+  "ottoextra_tacticalfactions.command.disabled": "Combat and Squad are disabled. Use /ottoextra taktik on to enable them.",
+  "ottoextra_tacticalfactions.command.unsaved": "This change only applies to this session. The settings could not be saved.",
   "ottoextra_tacticalfactions.module": "Tactical Factions",
   "ottoextra_tacticalfactions.module.desc": "Local political relations, combat nametags and friendly-fire protection.",
   "ottoextra_tacticalfactions.card.combat": "Combat mode",

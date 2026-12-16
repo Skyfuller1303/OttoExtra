@@ -23,7 +23,7 @@ public final class RetaliationMarkers {
         MinecraftClient client = MinecraftClient.getInstance();
         TacticalConfig config = TacticalFactions.config();
         if (packet == null || client == null || client.player == null || client.world == null
-                || packet.entityId() != client.player.getId() || !config.combatMode
+                || packet.entityId() != client.player.getId() || !config.combatActive()
                 || !config.retaliationMarkers || !OttoExtraGate.isOnOttonien(client)) return;
         DamageSource source = packet.createDamageSource(client.world);
         Entity attacker = source.getAttacker();

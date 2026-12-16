@@ -35,6 +35,7 @@ public final class LocalRpIdentityStore {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final long SAVE_DEBOUNCE_MS = 2000;
+    private static final int EXPLICIT_TITLE_LOCKS_VERSION = 2;
 
     public enum RepairStatus {
         HEALTHY,
@@ -49,7 +50,7 @@ public final class LocalRpIdentityStore {
     }
 
     private static final class FileModel {
-        int schemaVersion = 1;
+        int schemaVersion = 1; // Files with no schema field also predate explicit title locks.
         long updatedAt = 0;
         List<LocalRpProfile> players = new ArrayList<>();
     }
@@ -103,12 +104,11 @@ public final class LocalRpIdentityStore {
             return;
         }
         try {
-            boolean migratedApiState = applyModel(readModel(file));
+            boolean migrated = applyModel(readModel(file));
             persistenceBlocked = false;
             lastRepairResult = new RepairResult(
                     RepairStatus.HEALTHY, file, null, byNameLower.size());
-            if (migratedApiState) {
-                dirty = true;
+            if (migrated) {
                 saveSoon();
             }
             DebugLog.debug("[rpnames] {} bekannte Personen geladen.", byNameLower.size());
@@ -205,9 +205,10 @@ public final class LocalRpIdentityStore {
             try {
                 FileModel model = readModel(candidate);
                 restoreFile(candidate);
-                applyModel(model);
+                boolean migrated = applyModel(model);
                 persistenceBlocked = false;
-                dirty = false;
+                dirty = migrated;
+                if (migrated) saveSoon();
                 OttoExtra.LOGGER.warn(
                         "[rpnames] Personendaten automatisch aus {} wiederhergestellt ({} Personen).",
                         candidate, byNameLower.size());
@@ -266,14 +267,17 @@ public final class LocalRpIdentityStore {
     private boolean applyModel(FileModel model) {
         Map<String, LocalRpProfile> loadedByUuid = new ConcurrentHashMap<>();
         Map<String, LocalRpProfile> loadedByName = new ConcurrentHashMap<>();
-        boolean migratedApiState = false;
+        boolean resetTitleLocks = model.schemaVersion < EXPLICIT_TITLE_LOCKS_VERSION;
+        boolean migrated = resetTitleLocks;
         for (LocalRpProfile p : model.players) {
             if (p == null) {
                 continue;
             }
             boolean hadApiState = p.apiState != null && !p.apiState.isBlank();
             p.repair();
-            migratedApiState |= !hadApiState && !p.apiState.isBlank();
+            // Version 1 stored automatic and intentional title locks identically.
+            if (resetTitleLocks) p.titleLocked = false;
+            migrated |= !hadApiState && !p.apiState.isBlank();
             if (p.accountName != null && !p.accountName.isBlank()) {
                 loadedByName.merge(p.accountName.toLowerCase(Locale.ROOT), p,
                         (old, next) -> next.lastSeenAt >= old.lastSeenAt ? next : old);
@@ -286,7 +290,7 @@ public final class LocalRpIdentityStore {
         byUuid.putAll(loadedByUuid);
         byNameLower.clear();
         byNameLower.putAll(loadedByName);
-        return migratedApiState;
+        return migrated;
     }
 
     private void restoreFile(Path candidate) throws IOException {
@@ -321,6 +325,7 @@ public final class LocalRpIdentityStore {
         }
         try {
             FileModel model = new FileModel();
+            model.schemaVersion = EXPLICIT_TITLE_LOCKS_VERSION;
             model.updatedAt = System.currentTimeMillis();
             model.players = all();
             model.players.sort(Comparator.comparing(
@@ -347,7 +352,14 @@ public final class LocalRpIdentityStore {
         if (!Files.exists(file)) {
             return;
         }
-        readModel(file);
+        FileModel previousModel = readModel(file);
+        if (previousModel.schemaVersion < EXPLICIT_TITLE_LOCKS_VERSION && recoveryBackupsDir != null
+                && previousModel.players.stream().anyMatch(p -> p != null && p.titleLocked)) {
+            // The rolling .previous file may be replaced again during the very first login.
+            Path backup = recoveryBackupsDir.resolve(stamp() + "-titelsperren");
+            Files.createDirectories(backup);
+            Files.copy(file, backup.resolve("known-players.json"));
+        }
         Path previous = file.resolveSibling("known-players.previous.json");
         Path previousTmp = file.resolveSibling("known-players.previous.json.tmp");
         Files.copy(file, previousTmp, StandardCopyOption.REPLACE_EXISTING);
@@ -530,14 +542,10 @@ public final class LocalRpIdentityStore {
         rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
         title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         LocalRpProfile profile = ensureSeen(accountName, null, RpNameSource.SEEN_ONLINE);
-        if (profile.locked || profile.knowledgeState == KnowledgeState.MANUAL_LOCKED) {
-            profile.lastSeenAt = System.currentTimeMillis();
-            return false;
-        }
         long now = System.currentTimeMillis();
         boolean changed = false;
 
-        if (profile.knowledgeState.allowsAutomaticUpdates()
+        if (!profile.isProfileLocked() && profile.knowledgeState.allowsAutomaticUpdates()
                 && rpName != null && !rpName.isBlank() && !rpName.equalsIgnoreCase(accountName)) {
             if (!profile.hasRpName() || profile.knowledgeState == KnowledgeState.API_IMPORTED) {
                 if (profile.hasRpName() && !profile.rpName.equals(rpName)) {
@@ -595,10 +603,9 @@ public final class LocalRpIdentityStore {
         return true;
     }
 
-    /** Manual names stay local; only explicit profile/title locks freeze the title. */
+    /** A manual name alone does not freeze a title. */
     private static boolean canUpdateTitle(LocalRpProfile profile) {
-        return profile != null && !profile.locked && !profile.titleLocked
-                && profile.knowledgeState != KnowledgeState.MANUAL_LOCKED;
+        return profile != null && !profile.isTitleProtected();
     }
 
     public synchronized LocalRpProfile updateManual(String accountName,
@@ -614,13 +621,14 @@ public final class LocalRpIdentityStore {
         LocalRpProfile profile = find(uuid, accountName)
                 .orElseGet(() -> ensureSeen(accountName, uuid, RpNameSource.SEEN_ONLINE));
         String titleBeforeEdit = profile.title;
+        boolean wasProtected = profile.isTitleProtected();
         edit.accept(profile);
         profile.repair();
-        if (!java.util.Objects.equals(titleBeforeEdit, profile.title)) {
-            profile.titleRevision = ++titleSequence;
-        }
         profile.knowledgeState = lock ? KnowledgeState.MANUAL_LOCKED : KnowledgeState.MANUAL;
         profile.locked = lock;
+        if (wasProtected != profile.isTitleProtected() || !java.util.Objects.equals(titleBeforeEdit, profile.title)) {
+            profile.titleRevision = ++titleSequence;
+        }
         profile.source = RpNameSource.MANUAL_EDIT;
         profile.lastUpdatedAt = System.currentTimeMillis();
         dirty = true;
@@ -630,9 +638,8 @@ public final class LocalRpIdentityStore {
     }
 
     /**
-     * Applies identity data shown by the server's own player GUI. The server is authoritative
-     * except for values the user set in the editor: those are only filled when empty, and locked
-     * profiles or titles stay untouched. A profile with a known name counts as met afterwards.
+     * The server GUI can refresh an unlocked title even for a manually named person.
+     * Personal names and existing manual state remain local.
      * Null or blank arguments are skipped.
      */
     public synchronized boolean importServerGui(String accountName, String uuid, String rpName,
@@ -643,21 +650,19 @@ public final class LocalRpIdentityStore {
             return false;
         }
         LocalRpProfile profile = ensureSeen(accountName, uuid, RpNameSource.SEEN_ONLINE);
-        boolean userSet = profile.locked
+        boolean userSet = profile.isProfileLocked()
                 || profile.knowledgeState == KnowledgeState.MANUAL
-                || profile.knowledgeState == KnowledgeState.MANUAL_LOCKED
                 || profile.source == RpNameSource.MANUAL_EDIT;
         boolean changed = false;
 
         if (rpName != null && !rpName.isBlank()
-                && (!userSet || (!profile.hasRpName() && !profile.locked))
+                && (!userSet || (!profile.hasRpName() && !profile.isProfileLocked()))
                 && !rpName.equals(profile.rpName)) {
             profile.rpName = rpName;
             profile.apiConflict = null;
             changed = true;
         }
-        if (title != null && !title.isBlank() && canUpdateTitle(profile)
-                && (!userSet || !profile.hasTitle())) {
+        if (title != null && !title.isBlank() && canUpdateTitle(profile)) {
             if (!title.equals(profile.title)) {
                 profile.title = title;
                 changed = true;
@@ -797,7 +802,7 @@ public final class LocalRpIdentityStore {
     public synchronized boolean importOttoPlus(String account, String uuid, String rpName,
                                                String title, String titleColorHex) {
         LocalRpProfile profile = find(uuid, account).orElse(null);
-        if (profile == null || profile.locked) {
+        if (profile == null || profile.isProfileLocked()) {
             return false;
         }
         boolean changed = false;
@@ -810,7 +815,7 @@ public final class LocalRpIdentityStore {
             profile.rpName = rpName;
             changed = true;
         }
-        if (title != null && !title.isBlank() && !title.equals(profile.title)) {
+        if (canUpdateTitle(profile) && title != null && !title.isBlank() && !title.equals(profile.title)) {
             profile.title = title;
             profile.titleRevision = ++titleSequence;
             changed = true;

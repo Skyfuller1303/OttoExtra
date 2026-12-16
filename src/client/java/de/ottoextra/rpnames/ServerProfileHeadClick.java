@@ -332,23 +332,20 @@ final class ServerProfileHeadClick {
             return false;
         }
         var previous = RpNamesServices.displayProfile(target.uuid(), target.account()).orElse(null);
-        boolean lock = previous != null && (previous.locked
-                || previous.knowledgeState == de.ottoextra.rpnames.model.KnowledgeState.MANUAL_LOCKED);
+        if (previous != null && previous.isProfileLocked()) return false;
         String rpName = target.head().rpName();
         String title = target.head().title();
         String state = target.lore().state();
-        RpNamesServices.store().updateManual(target.account(),
+        var saved = RpNamesServices.store().updateManual(target.account(),
                 previous == null ? target.uuid() : previous.uuid, p -> {
                     p.rpName = rpName;
-                    p.title = title;
+                    if (!p.isTitleProtected() && !title.isBlank()) p.title = title;
                     if (!state.isBlank()) {
                         p.apiState = state;
                     }
-                }, lock);
-        RpNamesServices.store().updateTitleIfChanged(target.account(),
-                previous == null ? target.uuid() : previous.uuid, title);
+                }, false);
         client.player.sendMessage(Text.translatable("ottoextra.rpnames.player_menu.meet.done",
-                title.isBlank() ? rpName : title + " " + rpName).formatted(Formatting.GRAY), false);
+                saved.hasTitle() ? saved.title + " " + rpName : rpName).formatted(Formatting.GRAY), false);
         return true;
     }
 
@@ -367,8 +364,9 @@ final class ServerProfileHeadClick {
                     || profile.knowledgeState == de.ottoextra.rpnames.model.KnowledgeState.MANUAL_LOCKED);
             boolean matches = manual
                     && target.head().rpName().equals(profile.rpName)
-                    && target.head().title().equals(profile.title == null ? "" : profile.title);
-            button.active = !matches;
+                    && (profile.titleLocked || target.head().title().isBlank()
+                    || target.head().title().equals(profile.title));
+            button.active = !matches && (profile == null || !profile.isProfileLocked());
         } catch (Throwable t) {
             button.active = false;
         }

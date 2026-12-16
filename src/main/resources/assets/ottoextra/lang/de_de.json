@@ -2252,7 +2252,7 @@
   "ottoextra.opt.tactical.politicalColors": "Namen nach Beziehung färben",
   "ottoextra.opt.tactical.politicalColors.help": "Verbündete und Gegner bekommen im Kampfmodus die unten gewählten Farben.",
   "ottoextra.opt.tactical.openBook": "Politik-Buch",
-  "ottoextra.opt.tactical.openBook.help": "Legt für Gefolge, eigene Gruppen und einzelne Spieler fest, ob sie Verbündete, Neutrale oder Gegner sind. Enthält auch die Trupps.",
+  "ottoextra.opt.tactical.openBook.help": "Lege Beziehungen zu Gefolgen, Gruppen und Spielern fest. Mit /ottoextra taktik an schaltest du Kampf und Trupp frei.",
   "ottoextra.opt.tactical.openBook.button": "Öffnen…",
   "ottoextra.opt.tactical.retaliationMarkers": "Angreifer mit rotem „!“ markieren",
   "ottoextra.opt.tactical.retaliationMarkers.help": "Wer dich angreift, bekommt ein rotes Ausrufezeichen am Namen.",

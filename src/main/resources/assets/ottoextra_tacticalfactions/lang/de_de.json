@@ -1,4 +1,7 @@
 {
+  "ottoextra_tacticalfactions.command.enabled": "Kampf und Trupp sind im Politikbuch freigeschaltet. Mit /ottoextra taktik aus deaktivieren.",
+  "ottoextra_tacticalfactions.command.disabled": "Kampf und Trupp sind deaktiviert. Mit /ottoextra taktik an freischalten.",
+  "ottoextra_tacticalfactions.command.unsaved": "Die Änderung gilt nur für diese Sitzung. Die Einstellungen konnten nicht gespeichert werden.",
   "ottoextra_tacticalfactions.module": "Tactical Factions",
   "ottoextra_tacticalfactions.module.desc": "Lokale politische Beziehungen, Kampf-Nametags und Friendly-Fire-Schutz.",
   "ottoextra_tacticalfactions.card.combat": "Kampfmodus",

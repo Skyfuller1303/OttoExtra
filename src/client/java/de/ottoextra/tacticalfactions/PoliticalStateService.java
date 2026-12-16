@@ -197,6 +197,7 @@ public final class PoliticalStateService {
 
     /** The first squad (list order) containing the player, or null. */
     public Squad squadFor(UUID uuid, String account) {
+        if (!config.tacticsEnabled) return null;
         return Squad.firstContaining(config.squads, uuid != null ? uuid.toString() : null, account);
     }
 
@@ -209,6 +210,7 @@ public final class PoliticalStateService {
 
     /** Index of the first squad containing the player when it groups its members first, else -1. */
     public int tablistSquadIndex(UUID uuid, String account) {
+        if (!config.tacticsEnabled) return -1;
         int index = Squad.indexOfFirst(config.squads, uuid != null ? uuid.toString() : null, account);
         return index >= 0 && config.squads.get(index).tablistTop ? index : -1;
     }

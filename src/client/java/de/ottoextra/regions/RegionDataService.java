@@ -41,7 +41,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class RegionDataService {
@@ -77,16 +76,27 @@ public final class RegionDataService {
     private volatile Map<String, RegionRecord> holdingsByOwner = Map.of();
     private final Map<String, Long> detailRequestedAt = new ConcurrentHashMap<>();
     private long dataRevision;
+    private volatile long labelRevision;
+    private final java.util.Set<RegionRecord> liveRegions =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     // Accessed under the lifecycle lock; screens can await an existing prefetch.
     private final Map<String, CompletableFuture<Void>> detailRequests = new HashMap<>();
-    private final Map<String, Integer> gatheringByKey = new ConcurrentHashMap<>();
-    private volatile List<ActivityEntry> activityEntries = List.of();
-    private volatile long activityUpdatedAtMs;
+    private record ActivityReading(String id, String name, int level) {}
+    private record ActivitySnapshot(Map<String, Integer> levels, List<ActivityEntry> entries, long updatedAt) {
+        static final ActivitySnapshot EMPTY = new ActivitySnapshot(Map.of(), List.of(), 0L);
+    }
+
+    // The activity feed knows the land ID, not its owner. Keep readings independent of
+    // display names so a late bootstrap or transfer can re-resolve them immediately.
+    private List<ActivityReading> readings = List.of();
+    // A standalone detail response can carry a newer display name than the faction list.
+    private final Map<String, String> activityOwnerNames = new HashMap<>();
+    private volatile ActivitySnapshot activity = ActivitySnapshot.EMPTY;
     private volatile int activityRefreshSeconds;
     private final AtomicLong bootstrapGeneration = new AtomicLong();
     private final AtomicLong activityConnectionGeneration = new AtomicLong();
     private long syncInFlightGeneration = -1;
-    private final AtomicBoolean gatheringRunning = new AtomicBoolean(false);
+    private long gatheringGeneration = -1;
 
     private volatile long bootstrapInFlightGeneration = -1;
     // Identifies the request that owns the in-flight marker; a superseded request must not clear it.
@@ -157,8 +167,14 @@ public final class RegionDataService {
         return uuid == null ? null : holdingsByOwner.get(uuid);
     }
 
+    public long labelRevision() {
+        return labelRevision;
+    }
+
     private void notifyChanged() {
         holdingsByOwner = CurrentFief.byOwner(allRegions());
+        if (!readings.isEmpty()) rebuildActivity(activity.updatedAt());
+        labelRevision++;
         try {
             changeListener.run();
         } catch (RuntimeException error) {
@@ -171,6 +187,10 @@ public final class RegionDataService {
     }
 
     synchronized void onServerJoin(boolean loadActivity) {
+        liveRegions.clear();
+        activityOwnerNames.clear();
+        readings = List.of();
+        activity = ActivitySnapshot.EMPTY;
         connected = true;
         activityRequested = loadActivity;
         syncInFlightGeneration = -1;
@@ -196,6 +216,8 @@ public final class RegionDataService {
 
     public synchronized void onDisconnect() {
         connected = false;
+        liveRegions.clear();
+        activityOwnerNames.clear();
         activityRequested = false;
         cancelWatchdog();
         syncInFlightGeneration = -1;
@@ -207,9 +229,9 @@ public final class RegionDataService {
         cancelBootstrapRetry();
         bootstrapCompletion.complete(null);
         stopSyncLoop();
-        gatheringByKey.clear();
-        activityEntries = List.of();
-        activityUpdatedAtMs = 0L;
+        readings = List.of();
+        activity = ActivitySnapshot.EMPTY;
+        gatheringGeneration = -1;
     }
 
     public void shutdown() {
@@ -683,15 +705,12 @@ public final class RegionDataService {
                         seconds));
     }
 
-    private void fetchActivityNow(long connectionGeneration) {
-        boolean acquired = false;
+    private synchronized void fetchActivityNow(long connectionGeneration) {
+        if (connectionGeneration != activityConnectionGeneration.get() || gatheringGeneration == connectionGeneration) return;
+        ConsentPermit permit = permits.get();
+        if (!permit.valid()) return;
+        gatheringGeneration = connectionGeneration;
         try {
-            ConsentPermit permit = permits.get();
-            if (!permit.valid() || connectionGeneration != activityConnectionGeneration.get()
-                    || !gatheringRunning.compareAndSet(false, true)) {
-                return;
-            }
-            acquired = true;
             HttpRequest request = HttpRequest.newBuilder(ACTIVITY_API)
                     .timeout(Duration.ofSeconds(12))
                     .header("Accept", "application/json, text/plain, */*")
@@ -700,27 +719,32 @@ public final class RegionDataService {
                     .header("User-Agent", ACTIVITY_USER_AGENT)
                     .GET()
                     .build();
-            HttpResponse<String> response = de.ottoextra.privacy.ConsentHttp.send(ACTIVITY_HTTP, request,
-                    de.ottoextra.privacy.BoundedBody.text(de.ottoextra.privacy.BoundedBody.JSON_BYTES), permit).join();
-            boolean[] applied = {false};
+            // The same scheduler handles map refreshes and entry prefetch. Never wait here for HTTP.
+            de.ottoextra.privacy.ConsentHttp.send(ACTIVITY_HTTP, request,
+                    de.ottoextra.privacy.BoundedBody.text(de.ottoextra.privacy.BoundedBody.JSON_BYTES), permit)
+                    .whenCompleteAsync((response, error) ->
+                            finishActivity(connectionGeneration, permit, response, error), scheduler);
+        } catch (RuntimeException error) {
+            finishActivity(connectionGeneration, permit, null, error);
+        }
+    }
+
+    private synchronized void finishActivity(long generation, ConsentPermit permit,
+                                              HttpResponse<String> response, Throwable error) {
+        if (generation != activityConnectionGeneration.get() || gatheringGeneration != generation) return;
+        gatheringGeneration = -1;
+        if (error != null) {
+            DebugLog.debug("[regions] Aktivitaetsabfrage nicht moeglich: {}", rootMessage(error));
+            scheduleActivityRetry(generation);
+            return;
+        }
+        try {
             permit.commit(() -> {
-                if (connectionGeneration == activityConnectionGeneration.get()) {
-                    applied[0] = applyActivityResponse(response);
-                }
+                if (applyActivityResponse(response)) cancelActivityRetry();
+                else scheduleActivityRetry(generation);
             });
-            if (!applied[0]) {
-                scheduleActivityRetry(connectionGeneration);
-            } else {
-                cancelActivityRetry();
-            }
-        } catch (Exception error) {
-            DebugLog.debug("[regions] Aktivitaetsabfrage nicht moeglich: {}",
-                    rootMessage(error));
-            scheduleActivityRetry(connectionGeneration);
-        } finally {
-            if (acquired) {
-                gatheringRunning.set(false);
-            }
+        } catch (java.util.concurrent.CancellationException revoked) {
+            // A response from a previous grant must not populate the HUD.
         }
     }
 
@@ -770,10 +794,9 @@ public final class RegionDataService {
         }
     }
 
-    void applyActivityJson(String body) {
+    synchronized void applyActivityJson(String body) {
         JsonArray regions = activityArray(JsonParser.parseString(body));
-        Map<String, Integer> fresh = new HashMap<>();
-        Map<String, ActivityEntry> activeByKey = new HashMap<>();
+        List<ActivityReading> next = new ArrayList<>();
         for (JsonElement element : regions) {
             if (element == null || !element.isJsonObject()) {
                 continue;
@@ -787,26 +810,47 @@ public final class RegionDataService {
                 continue;
             }
 
+            next.add(new ActivityReading(apiId, apiName, activityLevel));
+        }
+        readings = List.copyOf(next);
+        rebuildActivity(System.currentTimeMillis());
+    }
+
+    private void rebuildActivity(long fetchedAt) {
+        Map<String, Integer> fresh = new HashMap<>();
+        Map<String, ActivityEntry> activeByKey = new HashMap<>();
+        for (ActivityReading reading : readings) {
+            String apiId = reading.id();
+            String apiName = reading.name();
+            int activityLevel = reading.level();
+            String key = RegionNameKeys.normalize(firstNonBlank(apiId, apiName));
             putActivityKey(fresh, apiId, activityLevel);
-            putActivityKey(fresh, apiName, activityLevel);
             RegionRecord indexedRegion = findIndexedRegion(apiId, apiName).orElse(null);
+            if (apiId.isBlank() || indexedRegion != null && regionByName(apiName).orElse(null) == indexedRegion) {
+                putActivityKey(fresh, apiName, activityLevel);
+            }
             if (indexedRegion != null) {
                 putActivityKey(fresh, indexedRegion.id(), activityLevel);
                 putActivityKey(fresh, indexedRegion.region_ref(), activityLevel);
                 putActivityKey(fresh, indexedRegion.region_id(), activityLevel);
                 putActivityKey(fresh, indexedRegion.name(), activityLevel);
-                putActivityKey(fresh, indexedRegion.original_name(), activityLevel);
+                putActivityKey(fresh, indexedRegion.name_override(), activityLevel);
+                if (regionByName(indexedRegion.original_name()).orElse(null) == indexedRegion) {
+                    putActivityKey(fresh, indexedRegion.original_name(), activityLevel);
+                }
             }
 
-            FactionRecord faction = indexedRegion != null ? indexedRegion.current_faction() : null;
-            if (faction == null) {
-                faction = factionForRegion(firstNonBlank(apiId, apiName)).orElse(null);
-            }
-            String factionName = usableFactionName(faction);
-            String regionName = firstNonBlank(apiName,
-                    indexedRegion != null ? indexedRegion.name() : null,
-                    indexedRegion != null ? indexedRegion.original_name() : null,
-                    apiId);
+            // Never guess ownership from a name alias: old and current factions can
+            // both reference the same land. Use the same UUID/ownership checks as the map.
+            String regionLookupKey = indexedRegion == null ? key : RegionNameKeys.normalize(firstNonBlank(
+                    indexedRegion.id(), indexedRegion.region_ref(), indexedRegion.region_id(), key));
+            boolean confirmed = indexedRegion != null && (!connected || liveRegions.contains(indexedRegion));
+            FactionRecord faction = confirmed ? factionForRegion(regionLookupKey).orElse(null) : null;
+            String factionName = faction == null ? "" : activityOwnerNames.getOrDefault(
+                    faction.uuid(), usableFactionName(faction));
+            String regionName = !confirmed ? firstNonBlank(apiName, apiId)
+                    : firstNonBlank(indexedRegion.name_override(), indexedRegion.name(),
+                            indexedRegion.original_name(), apiName, apiId);
             boolean hasFaction = !factionName.isBlank();
             String displayName = hasFaction ? factionName : regionName;
             String factionIdentity = hasFaction
@@ -814,22 +858,15 @@ public final class RegionDataService {
                     faction.name(), faction.banner_name()) : "";
             String activityKey = RegionNameKeys.normalize(hasFaction
                     ? firstNonBlank(factionIdentity, displayName) : key);
-            String regionLookupKey = RegionNameKeys.normalize(firstNonBlank(
-                    indexedRegion != null ? indexedRegion.id() : null,
-                    indexedRegion != null ? indexedRegion.region_ref() : null,
-                    apiId, apiName));
             ActivityEntry candidate = new ActivityEntry(
-                    firstNonBlank(regionLookupKey, key), displayName, activityLevel);
+                    firstNonBlank(regionLookupKey, key), displayName, activityLevel, confirmed);
             activeByKey.merge(activityKey, candidate, RegionDataService::preferActivityEntry);
         }
 
         List<ActivityEntry> ordered = new ArrayList<>(activeByKey.values());
         ordered.sort(Comparator.comparingInt(ActivityEntry::activityLevel).reversed()
                 .thenComparing(ActivityEntry::displayName, String.CASE_INSENSITIVE_ORDER));
-        gatheringByKey.clear();
-        gatheringByKey.putAll(fresh);
-        activityEntries = List.copyOf(ordered);
-        activityUpdatedAtMs = System.currentTimeMillis();
+        activity = new ActivitySnapshot(Map.copyOf(fresh), List.copyOf(ordered), fetchedAt);
     }
 
     private static ActivityEntry preferActivityEntry(ActivityEntry left, ActivityEntry right) {
@@ -859,15 +896,16 @@ public final class RegionDataService {
     }
 
     private Optional<RegionRecord> findIndexedRegion(String apiId, String apiName) {
-        for (String raw : List.of(apiId == null ? "" : apiId,
-                apiName == null ? "" : apiName)) {
-            String key = RegionNameKeys.normalize(raw);
-            RegionRecord region = key.isEmpty() ? null : regionsByKey.get(key);
-            if (region != null) {
-                return Optional.of(region);
-            }
+        if (apiId.isBlank()) return regionByName(apiName);
+        RegionRecord region = regionByName(apiId).orElse(null);
+        if (region == null) {
+            String numeric = canonicalRegionId(apiId);
+            if (numeric.matches("[0-9]+")) region = regionByName("lehen_" + numeric).orElse(null);
         }
-        return Optional.empty();
+        if (region == null || !sameRegionId(apiId, region.id(), region.region_id(), region.region_ref())) {
+            return Optional.empty();
+        }
+        return Optional.of(region);
     }
 
     private static void putActivityKey(Map<String, Integer> target,
@@ -924,8 +962,7 @@ public final class RegionDataService {
     }
 
     public int gatheringCount(String regionKey) {
-        Integer g = gatheringByKey.get(RegionNameKeys.normalize(regionKey));
-        return g != null ? g : 0;
+        return activity.levels().getOrDefault(RegionNameKeys.normalize(regionKey), 0);
     }
 
     public Optional<FactionRecord> factionForRegion(String regionName) {
@@ -995,6 +1032,19 @@ public final class RegionDataService {
         queueRefresh(this::refreshNow);
     }
 
+    /** The entry banner only needs summary data. Detailed data is fetched when the info panel opens. */
+    void prefetchEntry(String regionName) {
+        queueRefresh(() -> {
+            RegionRecord region = entryRegion(regionName);
+            if (region == null || !liveRegions.contains(region)) requestRegionDetail(regionName);
+        });
+    }
+
+    private RegionRecord entryRegion(String regionName) {
+        return regionByName(regionName).orElseGet(() ->
+                factionByKey(regionName).map(f -> uniqueHolding(f.uuid())).orElse(null));
+    }
+
     public void prefetchRegion(String regionName) {
         queueRefresh(() -> requestRegionDetail(regionName));
     }
@@ -1032,6 +1082,8 @@ public final class RegionDataService {
         }
         long generation = bootstrapGeneration.get();
         long requestRevision = dataRevision;
+        RegionRecord regionAtStart = entryRegion(regionName);
+        FactionRecord ownerAtStart = factionForRegion(regionName).orElse(null);
         CompletableFuture<Void> completion = new CompletableFuture<>();
         detailRequests.put(key, completion);
         detailRequestedAt.put(key, now);
@@ -1053,9 +1105,19 @@ public final class RegionDataService {
                         completion.completeExceptionally(error);
                         return;
                     }
+                    // A partial sync can transfer this land or rename the same owner while
+                    // the detail request is in flight. Let the screen use the newer index.
+                    if (regionAtStart != entryRegion(regionName)
+                            || ownerAtStart != factionForRegion(regionName).orElse(null)) {
+                        detailRequestedAt.remove(key, now);
+                        completion.complete(null);
+                        return;
+                    }
                     try {
                         if (region != null) {
                             permit.commit(() -> {
+                                RegionRecord existingRegion = regionByName(region.id()).orElse(null);
+                                if (region.equals(existingRegion) && liveRegions.contains(existingRegion)) return;
                                 indexRegion(region);
                                 persistSnapshot();
                                 notifyChanged();
@@ -1113,11 +1175,11 @@ public final class RegionDataService {
     }
 
     public List<ActivityEntry> activityEntries() {
-        return activityEntries;
+        return activity.entries();
     }
 
     public long activityUpdatedAtMs() {
-        return activityUpdatedAtMs;
+        return activity.updatedAt();
     }
 
     public List<RegionRecord> allRegions() {
@@ -1137,7 +1199,7 @@ public final class RegionDataService {
         return result;
     }
 
-    ApplyResult applyEnvelope(ApiEnvelope env, boolean fromBootstrap) {
+    synchronized ApplyResult applyEnvelope(ApiEnvelope env, boolean fromBootstrap) {
         if (env == null || !env.ok() || env.factions() == null || env.regions() == null) {
             return ApplyResult.IGNORED;
         }
@@ -1156,6 +1218,8 @@ public final class RegionDataService {
             factionsByUuid.clear();
             factionUuidByKey.clear();
             regionsByKey.clear();
+            liveRegions.clear();
+            activityOwnerNames.clear();
             dataRevision++;
             detailRequestedAt.clear();
             detailRequests.values().forEach(request -> request.cancel(false));
@@ -1166,8 +1230,9 @@ public final class RegionDataService {
         if (env.sync_cursor() > 0 && (authoritative || fromBootstrap && complete == null)) {
             syncCursor = env.sync_cursor();
         }
-        env.factions().forEach(this::indexFaction);
         env.regions().forEach(this::indexRegion);
+        // Prefer a complete faction record when both sources arrive in the same response.
+        env.factions().forEach(this::indexFaction);
         if (!authoritative || !regionsByKey.isEmpty()) applyLocalOverrides();
         if (authoritative) authoritativeData = true;
         persistSnapshot();
@@ -1194,6 +1259,7 @@ public final class RegionDataService {
         if (f == null || f.uuid() == null || f.uuid().isBlank()) {
             return;
         }
+        activityOwnerNames.remove(f.uuid());
         if (factionsByUuid.put(f.uuid(), f) != null) {
             factionUuidByKey.entrySet().removeIf(entry -> entry.getValue().equals(f.uuid()));
         }
@@ -1215,6 +1281,12 @@ public final class RegionDataService {
             return;
         }
         removePreviousRegionAliases(r);
+        if (connected) liveRegions.add(r);
+        FactionRecord owner = r.current_faction();
+        if (owner != null && owner.uuid() != null && owner.name() != null && !owner.name().isBlank()
+                && !usableFactionName(owner).isBlank()) {
+            activityOwnerNames.put(owner.uuid(), owner.name().trim());
+        }
         putRegionKey(r.id(), r);
         putRegionKey(r.region_ref(), r);
         putRegionKey(r.region_id(), r);
@@ -1237,6 +1309,7 @@ public final class RegionDataService {
                 .filter(java.util.Objects::nonNull).distinct()
                 .filter(region -> sharesStableRegionKey(region, stableKeys)).toList();
         if (!previous.isEmpty()) {
+            previous.forEach(liveRegions::remove);
             regionsByKey.entrySet().removeIf(entry -> previous.contains(entry.getValue()));
         }
     }
@@ -1343,6 +1416,6 @@ public final class RegionDataService {
         return cause.getMessage();
     }
 
-    public record ActivityEntry(String regionKey, String displayName, int activityLevel) {
+    public record ActivityEntry(String regionKey, String displayName, int activityLevel, boolean confirmed) {
     }
 }

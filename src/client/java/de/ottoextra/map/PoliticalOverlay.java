@@ -178,7 +178,8 @@ public final class PoliticalOverlay {
         if (originalName == null) {
             return "";
         }
-        return groupNameOverrides.getOrDefault(normalizeName(originalName), originalName);
+        var overrides = groupNameOverrides;
+        return overrides.isEmpty() ? originalName : overrides.getOrDefault(normalizeName(originalName), originalName);
     }
 
     public static void invalidateGroups() {

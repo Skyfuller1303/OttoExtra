@@ -14,6 +14,16 @@ import java.util.Map;
 public final class ActivityRenderer {
 
     private static final int SEGMENTS = 48;
+    private static final float[] COS = new float[SEGMENTS + 1];
+    private static final float[] SIN = new float[SEGMENTS + 1];
+    static {
+        for (int i = 0; i <= SEGMENTS; i++) {
+            double angle = i * 2.0 * Math.PI / SEGMENTS;
+            COS[i] = (float) Math.cos(angle);
+            SIN[i] = (float) Math.sin(angle);
+        }
+    }
+
     private static final long NORMAL_PING_DURATION_MS = 1_200L;
     private static final long VERY_HIGH_PING_DURATION_MS =
             Math.round(NORMAL_PING_DURATION_MS / 0.70);
@@ -28,7 +38,7 @@ public final class ActivityRenderer {
             return;
         }
         RegionDataService data = RegionsServices.data();
-        if (data == null) {
+        if (data == null || data.activityEntries().isEmpty()) {
             return;
         }
         long t = System.currentTimeMillis();
@@ -129,12 +139,10 @@ public final class ActivityRenderer {
         float glowR = baseR * (0.78f + 0.22f * pulse);
         float centerA = intensity * (0.5f + 0.45f * pulse) * alpha;
         for (int i = 0; i < SEGMENTS; i++) {
-            float a0 = (float) (i * 2.0 * Math.PI / SEGMENTS);
-            float a1 = (float) ((i + 1) * 2.0 * Math.PI / SEGMENTS);
             buf.vertex(sx, sy, 0).color(1f, 1f, 1f, centerA);
-            buf.vertex(sx + glowR * (float) Math.cos(a0), sy + glowR * (float) Math.sin(a0), 0)
+            buf.vertex(sx + glowR * COS[i], sy + glowR * SIN[i], 0)
                     .color(1f, 1f, 1f, 0f);
-            buf.vertex(sx + glowR * (float) Math.cos(a1), sy + glowR * (float) Math.sin(a1), 0)
+            buf.vertex(sx + glowR * COS[i + 1], sy + glowR * SIN[i + 1], 0)
                     .color(1f, 1f, 1f, 0f);
             buf.vertex(sx, sy, 0).color(1f, 1f, 1f, centerA);
         }
@@ -175,10 +183,8 @@ public final class ActivityRenderer {
         float outerR = ringR + ringThick;
         float innerR = ringR - ringThick;
         for (int i = 0; i < SEGMENTS; i++) {
-            float a0 = (float) (i * 2.0 * Math.PI / SEGMENTS);
-            float a1 = (float) ((i + 1) * 2.0 * Math.PI / SEGMENTS);
-            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
-            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            float c0 = COS[i], s0 = SIN[i];
+            float c1 = COS[i + 1], s1 = SIN[i + 1];
             buf.vertex(sx + outerR * c0, sy + outerR * s0, 0).color(1f, 1f, 1f, ringA);
             buf.vertex(sx + innerR * c0, sy + innerR * s0, 0).color(1f, 1f, 1f, ringA);
             buf.vertex(sx + innerR * c1, sy + innerR * s1, 0).color(1f, 1f, 1f, ringA);

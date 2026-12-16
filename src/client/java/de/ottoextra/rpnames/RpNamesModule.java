@@ -211,7 +211,7 @@ public final class RpNamesModule implements OttoExtraModule {
                 if (store != null && store == requestedStore) {
                     var current = store.ensureSeen(account, responseUuid, RpNameSource.SEEN_ONLINE);
                     store.importApi(account, responseUuid, rpName, title, apiState, requestRevision);
-                    if (current.titleRevision > requestRevision || current.titleLocked || current.locked) {
+                    if (current.titleRevision > requestRevision || current.isTitleProtected()) {
                         title = current.title;
                     }
                 }
@@ -437,6 +437,7 @@ public final class RpNamesModule implements OttoExtraModule {
             return;
         }
         try {
+            boolean changed = false;
             for (PlayerListEntry entry : client.getNetworkHandler().getPlayerList()) {
                 var profile = entry.getProfile();
                 if (profile == null || profile.name() == null || profile.name().isBlank()) {
@@ -456,10 +457,11 @@ public final class RpNamesModule implements OttoExtraModule {
                 var store = RpNamesServices.store();
                 var person = store.find(uuid, profile.name()).orElse(null);
                 if (person != null && changedTablistTitle(person, title)) {
-                    store.updateTitleIfChanged(profile.name(), uuid, title);
+                    changed |= store.updateTitleIfChanged(profile.name(), uuid, title);
                 }
             }
             tablistBaseline = RpNamesServices.store().currentTitleRevision();
+            if (changed) de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
             titleSyncFailureLog.onSuccess();
         } catch (Throwable t) {
             if (titleSyncFailureLog.onFailure()) {
@@ -470,7 +472,12 @@ public final class RpNamesModule implements OttoExtraModule {
 
     /** Re-reading an unchanged tab entry must not roll back a newer chat or GUI observation. */
     boolean changedTablistTitle(de.ottoextra.rpnames.model.LocalRpProfile person, String title) {
-        if (title.isBlank() || person.locked || person.titleLocked) {
+        if (person.isTitleProtected()) {
+            // Re-evaluate the current server title on the first poll after explicit unlock.
+            tablistTitles.put(person, "");
+            return false;
+        }
+        if (title.isBlank()) {
             tablistTitles.remove(person);
             return false;
         }

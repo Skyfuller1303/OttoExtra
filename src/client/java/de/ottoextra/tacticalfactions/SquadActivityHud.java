@@ -58,6 +58,13 @@ public final class SquadActivityHud {
 
     private SquadActivityHud() { }
 
+    static void clear() {
+        ONLINE.clear();
+        prepared = List.of();
+        totalOnline = totalMembers = 0;
+        invalidate();
+    }
+
     /** Forces a rebuild on the next tick, e.g. after a setting changed. */
     public static void invalidate() {
         ticks = REFRESH_TICKS;
@@ -66,9 +73,9 @@ public final class SquadActivityHud {
     /** Client tick: recomputes the tab-list presence and the rows at most every 10 ticks. */
     public static void tick(MinecraftClient client) {
         TacticalConfig config = TacticalFactions.config();
-        if (!config.squadHudEnabled || client.player == null) {
-            prepared = List.of();
-            ticks = REFRESH_TICKS;
+        if (!config.squadHudActive() || client.player == null) {
+            if (!prepared.isEmpty() || !ONLINE.isEmpty()) clear();
+            invalidate();
             return;
         }
         if (++ticks < REFRESH_TICKS) return;
@@ -112,7 +119,7 @@ public final class SquadActivityHud {
         TacticalConfig config = TacticalFactions.config();
         MinecraftClient client = MinecraftClient.getInstance();
         List<Prepared> lines = prepared;
-        if (!config.squadHudEnabled || lines.isEmpty() || client == null || client.player == null
+        if (!config.squadHudActive() || lines.isEmpty() || client == null || client.player == null
                 || client.options.hudHidden || client.debugHudEntryList.isF3Enabled()
                 || !OttoExtraGate.isOnOttonien(client)) {
             return;

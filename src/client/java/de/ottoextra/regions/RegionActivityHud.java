@@ -351,6 +351,7 @@ public final class RegionActivityHud {
 
     private static Identifier resolveBanner(RegionDataService data,
                                             RegionDataService.ActivityEntry entry) {
+        if (!entry.confirmed()) return null;
         BannerTextureService banners = RegionsServices.banners();
         if (banners == null) {
             return null;
