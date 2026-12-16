@@ -5,6 +5,7 @@ import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.map.MapOverlayRenderer;
 import de.ottoextra.map.MinimapHudTextLayout;
 import de.ottoextra.regions.RegionMessageService;
+import de.ottoextra.regions.MaehrsteinFiefs;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
@@ -175,6 +176,10 @@ public final class MinimapBannerOverlay {
                             ? rank + " in " + (lordRank != null ? lordRank + " " : "") + lordName
                             : rank;
                 }
+            } else {
+                var fief = data.regionByName(polyKey).orElse(null);
+                apiFaction = fixMojibake(MaehrsteinFiefs.hudFactionFallback(fief,
+                        ref -> data.regionByName(ref).orElse(null)));
             }
         }
         var current = RegionMessageService.current();

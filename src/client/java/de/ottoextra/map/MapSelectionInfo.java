@@ -5,6 +5,7 @@ import de.ottoextra.api.model.RegionCapabilities;
 import de.ottoextra.api.model.RegionRecord;
 import de.ottoextra.api.model.RegionInfo;
 import de.ottoextra.regions.RegionDataService;
+import de.ottoextra.regions.MaehrsteinFiefs;
 
 import java.util.HashSet;
 import java.util.Locale;
@@ -29,7 +30,7 @@ record MapSelectionInfo(String title, String regionName, String regionId, String
         String regionName = first(region == null ? null : region.name_override(),
                 region == null ? null : region.name(),
                 region == null ? null : region.original_name(), displayName);
-        String title = first(faction == null ? null : faction.name(), displayName);
+        String title = first(faction == null ? null : faction.name(), regionName);
         RegionCapabilities caps = region != null && region.region_capabilities() != null
                 ? region.region_capabilities() : faction == null ? null : faction.region_capabilities();
         RegionInfo regionInfo = region != null && region.region_info() != null ? region.region_info()
@@ -89,6 +90,9 @@ record MapSelectionInfo(String title, String regionName, String regionId, String
                 region == null || region.region_info() == null ? null : region.region_info().note(),
                 caps == null || caps.region_info() == null ? null : caps.region_info().note(),
                 faction == null ? null : faction.description());
+        if (MaehrsteinFiefs.contains(region, regions)) {
+            description = "Dieses Lehen hat sich der Fehde der Grafschaft Mährsteing gegen den Herzog angeschlossen";
+        }
         String npcVillage = first(
                 npcVillageName(region == null ? null : region.region_info()),
                 npcVillageName(caps == null ? null : caps.region_info()));

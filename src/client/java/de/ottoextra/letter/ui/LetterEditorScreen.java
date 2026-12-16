@@ -1351,7 +1351,7 @@ public final class LetterEditorScreen extends Screen {
                 refreshBookPageCount();
                 bookView = true;
                 mouseSelecting = false;
-                viewPage = Math.max(0, Math.min(page, Math.max(0, bookPages.size() - 1)));
+                viewPage = Math.max(0, bookPageAtCursor() - 1);
             }
             default -> {
                 persist();
@@ -1650,9 +1650,6 @@ public final class LetterEditorScreen extends Screen {
         persist();
     }
 
-    private static final net.minecraft.util.Identifier CHECK_ICON =
-            de.ottoextra.OttoExtra.id("textures/gui/check_params.png");
-
     private void switchPage(int dir) {
         int target = page + dir;
         if (target < 0 || target >= draft.pages.size()) {
@@ -1751,14 +1748,46 @@ public final class LetterEditorScreen extends Screen {
             switch (tool.id()) {
                 case PREV -> OttonienTheme.pictoLeft(ctx, ix, iy, color);
                 case NEXT -> OttonienTheme.pictoRight(ctx, ix, iy, color);
-                case ADD -> OttonienTheme.pictoPlus(ctx, ix, iy, color);
+                case ADD -> drawBalancedPlus(ctx, ix, iy, color);
                 case DELETE -> OttonienTheme.pictoMinus(ctx, ix, iy, color);
-                case CUT -> OttonienTheme.pictoScissors(ctx, ix + 1, iy + 1, color);
-                case SIGNATURE -> OttonienTheme.pictoQuill(ctx, ix, iy, color);
-                case CHECK -> ctx.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED,
-                        CHECK_ICON, tool.x(), tool.y(), 0f, 0f, 16, 16, 16, 16);
+                case CUT -> drawPageBreakIcon(ctx, ix, iy, color);
+                case SIGNATURE -> drawGlyph(ctx, ix, iy, SIGNATURE, color);
+                case CHECK -> drawGlyph(ctx, ix, iy + 1, CHECK, color);
             }
         }
+    }
+
+    private static void drawBalancedPlus(DrawContext ctx, int x, int y, int color) {
+        ctx.fill(x + 3, y, x + 5, y + 8, color);
+        ctx.fill(x, y + 3, x + 8, y + 5, color);
+    }
+
+    // Two page edges separated by a centered tear line.
+    private static final String[] PAGE_BREAK = {
+            "########", "#......#", "#......#", "........",
+            "##.##.##", "........", "#......#", "#......#", "########"
+    };
+    // Quill with a broad feather, central shaft and ink point.
+    private static final String[] SIGNATURE = {
+            ".....####", "....###.#", "...###.##", "...##.##.", "..##.#...",
+            "..#.###..", "..##.....", ".#.......", "#..######"
+    };
+    private static final String[] CHECK = {
+            "........#", ".......##", "......##.", ".....##..",
+            "##..##...", ".####....", "..##....."
+    };
+
+    private static void drawGlyph(DrawContext ctx, int x, int y, String[] glyph, int color) {
+        for (int row = 0; row < glyph.length; row++) {
+            String pixels = glyph[row];
+            for (int col = 0; col < pixels.length(); col++) {
+                if (pixels.charAt(col) == '#') ctx.fill(x + col, y + row, x + col + 1, y + row + 1, color);
+            }
+        }
+    }
+
+    private static void drawPageBreakIcon(DrawContext ctx, int x, int y, int color) {
+        drawGlyph(ctx, x, y, PAGE_BREAK, color);
     }
 
     private void renderWriteButton(DrawContext ctx, int mouseX, int mouseY) {
@@ -1809,7 +1838,7 @@ public final class LetterEditorScreen extends Screen {
         viewPage = Math.max(0, Math.min(viewPage, pageCount - 1));
         ctx.drawText(textRenderer, Text.translatable("ottoextra.letter.view.title"),
                 textLeft(), ly + 7, TEXT_COLOR, false);
-        String counter = (viewPage + 1) + " / " + pageCount;
+        String counter = bookPages.isEmpty() ? "" : (viewPage + 1) + " / " + pageCount;
         ctx.drawText(textRenderer, counter, lx + lw - 12 - textRenderer.getWidth(counter),
                 ly + 7, MUTED_COLOR, false);
         ctx.fill(lx + 10, ly + 17, lx + lw - 10, ly + 18, OttonienTheme.PA_S);
@@ -1838,6 +1867,10 @@ public final class LetterEditorScreen extends Screen {
                 lx + (lw - textRenderer.getWidth(readOnly)) / 2, ly + lh() - 14, MUTED_COLOR, false);
     }
 
+    private int bookPageAtCursor() {
+        return LetterTextTools.bookPageAtCursor(bookBreaks, page, cursor, bookPages.size());
+    }
+
     private void renderEditPage(DrawContext ctx) {
         int lx = lx();
         int ly = ly();
@@ -1846,8 +1879,10 @@ public final class LetterEditorScreen extends Screen {
         ctx.drawText(textRenderer, Text.translatable("ottoextra.letter.workingPageIndicator",
                 page + 1, draft.pages.size()), textLeft(), ly + 7, MUTED_COLOR, false);
         ctx.fill(lx + 10, ly + 17, lx + lw - 10, ly + 18, OttonienTheme.PA_S);
-        Text bookCount = previewBookPages < 0
-                ? Text.translatable("ottoextra.letter.bookCountUnavailable")
+        int currentBookPage = bookPageAtCursor();
+        Text bookCount = currentBookPage > 0
+                ? Text.translatable("ottoextra.letter.bookPageIndicator", currentBookPage, previewBookPages)
+                : previewBookPages < 0 ? Text.translatable("ottoextra.letter.bookCountUnavailable")
                 : Text.translatable("ottoextra.letter.bookCount", previewBookPages);
         ctx.drawText(textRenderer, bookCount, textLeft(), ly + lh - 14, MUTED_COLOR, false);
         if (de.ottoextra.letter.calibration.LetterCalibrationService
@@ -1914,7 +1949,7 @@ public final class LetterEditorScreen extends Screen {
             if (i > firstVisibleLine) {
                 for (int[] mark : breaks) {
                     if (mark[0] >= span[0] && mark[0] < span[1]) {
-                        drawPageMarker(ctx, rowY - 1, mark[1], lx + 10, ruleRight);
+                        drawPageMarker(ctx, rowY - 1, lx + 10, ruleRight);
                         break;
                     }
                 }
@@ -1929,14 +1964,9 @@ public final class LetterEditorScreen extends Screen {
         renderSuggestions(ctx, spans);
     }
 
-    private void drawPageMarker(DrawContext ctx, int y, int number, int left, int right) {
-        Text label = Text.translatable("ottoextra.letter.pageMarker", number);
-        int labelW = textRenderer.getWidth(label) + 9;
-        int labelX = right - labelW;
-        OttonienTheme.dashedLine(ctx, left, y, Math.max(0, labelX - 2 - left),
-                OttonienTheme.PA_S);
-        OttonienTheme.pictoScissors(ctx, labelX, y - 3, OttonienTheme.PICTO);
-        ctx.drawText(textRenderer, label, labelX + 9, y - 4, MUTED_COLOR, false);
+    private void drawPageMarker(DrawContext ctx, int y, int left, int right) {
+        OttonienTheme.dashedLine(ctx, left, y, right - left, OttonienTheme.PA_S);
+        drawPageBreakIcon(ctx, right, y - 4, OttonienTheme.PICTO);
     }
 
     private void renderSuggestions(DrawContext ctx, List<int[]> spans) {

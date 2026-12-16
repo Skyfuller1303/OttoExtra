@@ -423,6 +423,8 @@ public final class OttoExtraConfig {
         public int shareDefaultVersion;
         /** Show shared conditions of other players at their name tag. */
         public boolean showOthers = true;
+        /** Opt in separately to symbols on name tags, without changing character effects. */
+        public boolean nametagSymbols = false;
         /** True while a shared state may exist on the server; cleared after a successful DELETE (off means delete). */
         public boolean serverCopy = false;
         /** Small HUD list of the own conditions. */

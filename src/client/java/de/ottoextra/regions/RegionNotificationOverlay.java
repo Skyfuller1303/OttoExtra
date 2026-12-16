@@ -295,6 +295,17 @@ public final class RegionNotificationOverlay {
         }
         String factionLine = currentFaction != null && currentFaction.name() != null
                 ? currentFaction.name() : "";
+        String regionLabel = regionName;
+        if (!generic && regionData != null) {
+            var record = regionData.regionByName(regionName).orElse(null);
+            if (record != null && !MaehrsteinFiefs.displayName(record).isBlank()) {
+                regionLabel = MaehrsteinFiefs.displayName(record);
+                if (factionLine.isBlank() && regionCfg != null && regionCfg.showFaction) {
+                    factionLine = MaehrsteinFiefs.hudFactionFallback(record,
+                            key -> regionData.regionByName(key).orElse(null));
+                }
+            }
+        }
         String leaderAccount = currentFaction != null
                 && currentFaction.leader_name() != null
                 ? currentFaction.leader_name() : "";
@@ -318,7 +329,7 @@ public final class RegionNotificationOverlay {
         int regionWrap = Math.max(20, (int) (maxTextWidth / Math.max(0.3f, regionScale)));
 
         String regionShown = generic ? regionName
-                : de.ottoextra.map.PoliticalOverlay.displayNameFor(regionName);
+                : de.ottoextra.map.PoliticalOverlay.displayNameFor(regionLabel);
         for (net.minecraft.text.OrderedText regionLine
                 : tr.wrapLines(Text.literal(regionShown), regionWrap)) {
             lines.add(new ScaledLine(regionLine, regionScale, pal.region()));
@@ -422,8 +433,8 @@ public final class RegionNotificationOverlay {
         RegionDataService data = RegionsServices.data();
         FactionRecord faction = data == null ? null : data.factionForRegion(region).orElse(null);
         String regionLabel = data == null ? region
-                : data.regionByName(region).map(r -> r.name() == null || r.name().isBlank()
-                        ? region : r.name()).orElse(region);
+                : data.regionByName(region).map(MaehrsteinFiefs::displayName)
+                        .filter(label -> !label.isBlank()).orElse(region);
         String name;
         String subtitle;
         if (faction != null && faction.name() != null && !faction.name().isBlank()) {
@@ -439,7 +450,7 @@ public final class RegionNotificationOverlay {
             }
             subtitle = sb.toString();
         } else {
-            name = de.ottoextra.map.PoliticalOverlay.displayNameFor(region);
+            name = de.ottoextra.map.PoliticalOverlay.displayNameFor(regionLabel);
             subtitle = hierarchy.isBlank() ? "" : translatedRegionText(hierarchy).getString();
         }
         Identifier banner = st.showBanner() ? resolveBanner() : null;

@@ -74,6 +74,7 @@ public final class RegionDataService {
     private final Map<String, FactionRecord> factionsByUuid = new ConcurrentHashMap<>();
     private final Map<String, String> factionUuidByKey = new ConcurrentHashMap<>();
     private final Map<String, RegionRecord> regionsByKey = new ConcurrentHashMap<>();
+    private volatile Map<String, RegionRecord> holdingsByOwner = Map.of();
     private final Map<String, Long> detailRequestedAt = new ConcurrentHashMap<>();
     private long dataRevision;
     // Accessed under the lifecycle lock; screens can await an existing prefetch.
@@ -140,6 +141,7 @@ public final class RegionDataService {
             return t;
         });
         loadSnapshotFromDisk();
+        holdingsByOwner = CurrentFief.byOwner(allRegions());
         applyLocalOverrides();
     }
 
@@ -151,7 +153,12 @@ public final class RegionDataService {
         changeListener = listener == null ? () -> { } : listener;
     }
 
+    RegionRecord uniqueHolding(String uuid) {
+        return uuid == null ? null : holdingsByOwner.get(uuid);
+    }
+
     private void notifyChanged() {
+        holdingsByOwner = CurrentFief.byOwner(allRegions());
         try {
             changeListener.run();
         } catch (RuntimeException error) {
@@ -1188,6 +1195,7 @@ public final class RegionDataService {
         putRegionKey(r.region_ref(), r);
         putRegionKey(r.region_id(), r);
         putRegionKey(r.name(), r);
+        putRegionKey(r.name_override(), r);
         putRegionKey(r.original_name(), r);
         if (r.region_id() != null) {
             putRegionKey("lehen_" + r.region_id(), r);

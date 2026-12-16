@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class MapSelectionTextTest {
     private static final Gson GSON = new Gson();
     private static final String FEHDE = "Dieses Lehen hat sich der Fehde der Grafschaft Mährstein gegen den Herzog angeschlossen.";
+    private static final String REQUESTED_FEHDE = "Dieses Lehen hat sich der Fehde der Grafschaft Mährsteing gegen den Herzog angeschlossen";
     private static final String HOLDERN = "Die Stadt Holdern ist der Familiensitz des Herzogs Heinrich von Memleben. Das Herzogtum Ottonien ist Teil des Heiligen Römischen Reiches auf dem Festland.";
 
     @Test void eberfeldShowsOnlyTheFeudTextDespiteItsParentRegion() {
@@ -26,18 +27,30 @@ class MapSelectionTextTest {
                 """, FEHDE);
         var parent = region("{\"name\":\"Mährstein\"}", "");
         var info = MapSelectionInfo.from("lehen_2", eberfeld, null, name -> null, name -> parent);
-        assertEquals(List.of(FEHDE), paragraphs(info, "de_de"));
+        assertEquals(List.of(REQUESTED_FEHDE), paragraphs(info, "de_de"));
     }
 
     @Test void maehrsteinShowsItsCurrentFiefNameInsteadOfTheOriginalHeldweg() {
         var region = region("""
-                {"region_id":"4","name":"Mährstein","original_name":"Heldweg",
+                {"region_id":"4","name":"Heldweg","name_override":"Mährstein","original_name":"Heldweg",
                  "region_info":{"playable":false,"status_label":"NPC-Siedlung"}}
                 """, FEHDE);
         var info = MapSelectionInfo.from("lehen_4", region, null, name -> null, name -> null);
         assertEquals("Mährstein", info.title());
         assertEquals("Mährstein", info.regionName());
-        assertEquals(List.of(FEHDE), paragraphs(info, "de_de"));
+        assertEquals(List.of(REQUESTED_FEHDE), paragraphs(info, "de_de"));
+    }
+
+    @Test void inactiveChildOfMaehrsteinGetsRequestedMapDescription() {
+        var child = region("""
+                {"region_id":"2","name":"Eberfeld","parent_region_ref":"lehen_4",
+                 "region_info":{"playable":false,"status_label":"Fehde-Lehen"}}
+                """, FEHDE);
+        var parent = region("""
+                {"region_id":"4","name":"Heldweg","name_override":"Mährstein"}
+                """, "");
+        var info = MapSelectionInfo.from("lehen_2", child, null, name -> null, name -> parent);
+        assertEquals(List.of(REQUESTED_FEHDE), paragraphs(info, "de_de"));
     }
 
     @Test void rabenstadUsesVogteiAndNamesTheCountyAndDirectOverlord() {

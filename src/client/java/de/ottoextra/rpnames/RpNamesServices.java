@@ -23,6 +23,7 @@ public final class RpNamesServices {
     private static volatile ChatNameRewriter rewriter;
     private static volatile OttoExtraConfig.RpNames config;
     private static volatile boolean active = false;
+    private static volatile long ownJoinGreetingDeadlineNanos;
     private static volatile String cachedLocalAccount;
     private static volatile LocalRpProfile cachedLocalProfile;
     private static volatile long tablistIdentityCacheAt;
@@ -48,7 +49,8 @@ public final class RpNamesServices {
     private record VisibleChatSpeaker(
             String accountName,
             String uuid,
-            String rpName
+            String rpName,
+            String title
     ) {
     }
 
@@ -106,6 +108,7 @@ public final class RpNamesServices {
     static void setActive(boolean value) {
         active = value;
         if (!value) {
+            ownJoinGreetingDeadlineNanos = 0L;
             pendingMeet.clear();
             suggestions.clear();
             cachedLocalAccount = null;
@@ -113,6 +116,54 @@ public final class RpNamesServices {
             tablistIdentityCacheAt = 0L;
             tablistIdentityCache = java.util.Map.of();
         }
+    }
+
+    static void expectOwnJoinGreeting() {
+        ownJoinGreetingDeadlineNanos = System.nanoTime()
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+    }
+
+    /** Accepts only the exact server system greeting during this client's join window. */
+    public static void processOwnJoinGreeting(Text message, boolean trustedSystem) {
+        if (!trustedSystem || !isActive() || message == null) {
+            return;
+        }
+        long deadline = ownJoinGreetingDeadlineNanos;
+        if (deadline == 0L) {
+            return;
+        }
+        if (System.nanoTime() > deadline) {
+            ownJoinGreetingDeadlineNanos = 0L;
+            return;
+        }
+        String rpName = de.ottoextra.rpnames.chat.OwnJoinGreeting.extractRpName(message.getString());
+        if (rpName == null) {
+            return;
+        }
+        ownJoinGreetingDeadlineNanos = 0L;
+
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.getSession() == null) {
+            return;
+        }
+        String account = client.getSession().getUsername();
+        if (account == null || account.isBlank()) {
+            return;
+        }
+        var uuidValue = client.player == null ? client.getSession().getUuidOrNull() : client.player.getUuid();
+        if (uuidValue == null) return;
+        String uuid = uuidValue.toString();
+        LocalRpIdentityStore currentStore = store;
+        if (currentStore == null) {
+            return;
+        }
+        currentStore.ensureSeen(account, uuid, RpNameSource.SEEN_ONLINE);
+        boolean changed = currentStore.learnIdentity(account, rpName, null, null,
+                RpNameSource.LEARNED_FROM_CHAT);
+        if (changed) {
+            de.ottoextra.rpnames.chat.ChatHistoryRefresh.request();
+        }
+        observedUploader.upload(account, uuid, rpName);
     }
 
     static void shutdown() {
@@ -1117,6 +1168,20 @@ public final class RpNamesServices {
         java.util.LinkedHashSet<String> titleCandidates =
                 new java.util.LinkedHashSet<>();
 
+        // The small title groups omit many titles visible in chat, e.g. Prior and Pilger.
+        // Match the longest complete prefix from the full catalog, including server aliases.
+        var currentCatalog = catalog;
+        if (currentCatalog != null) {
+            for (int end = visible.lastIndexOf(' ', Math.min(visible.length(), 64)); end > 0;
+                 end = visible.lastIndexOf(' ', end - 1)) {
+                String prefix = visible.substring(0, end);
+                if (currentCatalog.find(prefix).isPresent()) {
+                    titleCandidates.add(prefix);
+                    break;
+                }
+            }
+        }
+
         if (profile != null && profile.hasTitle()) {
             titleCandidates.add(profile.title.trim());
         }
@@ -1135,9 +1200,8 @@ public final class RpNamesServices {
 
         for (String title : titleCandidates) {
             String stripped = stripTitlePrefix(visible, title);
-            if (stripped != null
-                    && !stripped.equalsIgnoreCase(account)) {
-                return stripped;
+            if (stripped != null) {
+                return stripped.equalsIgnoreCase(account) ? null : stripped;
             }
         }
 
@@ -1202,7 +1266,15 @@ public final class RpNamesServices {
             uuid = profile.uuid;
         }
 
-        return new VisibleChatSpeaker(account, uuid, rpName);
+        String title = null;
+        if (endsWithName(visible, rpName) && visible.length() > rpName.length()) {
+            String prefix = visible.substring(0, visible.length() - rpName.length()).trim();
+            if ((catalog != null && catalog.find(prefix).isPresent())
+                    || (titles != null && titles.find(prefix).isPresent())) {
+                title = prefix;
+            }
+        }
+        return new VisibleChatSpeaker(account, uuid, rpName, title);
     }
 
     /**
@@ -1506,11 +1578,14 @@ public final class RpNamesServices {
                 }
             }
 
+            if (!learn && visibleSpeaker != null && visibleSpeaker.title() != null) {
+                store.updateTitleIfChanged(visibleSpeaker.accountName(), visibleSpeaker.uuid(), visibleSpeaker.title());
+            }
             if (learn && visibleSpeaker != null) {
                 store.learnIdentity(
                         visibleSpeaker.accountName(),
                         visibleSpeaker.rpName(),
-                        null,
+                        visibleSpeaker.title(),
                         null,
                         RpNameSource.LEARNED_FROM_CHAT
                 );
@@ -1546,7 +1621,7 @@ public final class RpNamesServices {
                             visibleSpeaker.accountName(),
                             visibleSpeaker.uuid(),
                             visibleSpeaker.rpName(),
-                            serverTitleFor(visibleSpeaker.accountName())
+                            visibleSpeaker.title()
                     );
 
                     observedUploader.upload(

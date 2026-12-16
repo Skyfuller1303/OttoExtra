@@ -9,6 +9,7 @@ import de.ottoextra.config.OttoExtraConfig;
 import de.ottoextra.logging.DebugLog;
 import de.ottoextra.mixin.PlayerListEntryAccessor;
 import de.ottoextra.regions.RegionDataService;
+import de.ottoextra.regions.CurrentFief;
 import de.ottoextra.rpnames.tablist.TablistNameFormatter;
 import de.ottoextra.rpnames.title.TitleRegistry;
 import net.minecraft.client.network.PlayerListEntry;
@@ -207,7 +208,7 @@ final class PlayerListSortingService {
             if (faction == null || !faction.isLanded()) {
                 continue;
             }
-            String lehen = firstNonBlank(faction.region_name(), faction.region_id());
+            String lehen = CurrentFief.name(regions, faction);
             String normalizedLehen = normalize(lehen);
             if (normalizedLehen.isEmpty()) {
                 continue;
@@ -270,8 +271,8 @@ final class PlayerListSortingService {
                 : Team.decorateName(entry.getScoreboardTeam(), Text.literal(profile.name()));
     }
 
-    private static PlayerData playerData(FactionRecord faction, PlayerData apiData) {
-        String lehen = firstNonBlank(faction.region_name(), faction.region_id());
+    private PlayerData playerData(FactionRecord faction, PlayerData apiData) {
+        String lehen = CurrentFief.name(regions, faction);
         String normalizedLehen = normalize(lehen);
         if (normalizedLehen.isEmpty()) {
             return apiData;

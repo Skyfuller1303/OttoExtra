@@ -27,6 +27,9 @@ public final class RpNamesModule implements OttoExtraModule {
 
     private int tickCounter = 0;
     private int titleTickCounter = 0;
+    private long tablistBaseline;
+    private final java.util.Map<de.ottoextra.rpnames.model.LocalRpProfile, String> tablistTitles =
+            new java.util.WeakHashMap<>();
     private int historyRefreshTicks = -1;
     private net.minecraft.client.option.KeyBinding peopleKey;
     private final java.util.Set<String> pendingMeetApiRequests =
@@ -152,6 +155,8 @@ public final class RpNamesModule implements OttoExtraModule {
                 account, uuid);
 
         var requestedWorld = MinecraftClient.getInstance().world;
+        var requestedStore = RpNamesServices.store();
+        long requestRevision = requestedStore == null ? 0 : requestedStore.beginTitleRequest();
 
         context.api().player(uuid).whenComplete((profile, error) -> {
             MinecraftClient client = MinecraftClient.getInstance();
@@ -203,9 +208,12 @@ public final class RpNamesModule implements OttoExtraModule {
                 String apiState = cleanApiText(profile.state());
 
                 var store = RpNamesServices.store();
-                if (store != null) {
-                    store.ensureSeen(account, responseUuid, RpNameSource.SEEN_ONLINE);
-                    store.importApi(account, responseUuid, rpName, title, apiState);
+                if (store != null && store == requestedStore) {
+                    var current = store.ensureSeen(account, responseUuid, RpNameSource.SEEN_ONLINE);
+                    store.importApi(account, responseUuid, rpName, title, apiState, requestRevision);
+                    if (current.titleRevision > requestRevision || current.titleLocked || current.locked) {
+                        title = current.title;
+                    }
                 }
 
                 // Direkte API-Werte werden an das Fenster übergeben. Dadurch
@@ -425,6 +433,7 @@ public final class RpNamesModule implements OttoExtraModule {
 
     private void syncTitlesFromTablist(MinecraftClient client) {
         if (!RpNamesServices.config().tablistTitlesAlways) {
+            tablistTitles.clear();
             return;
         }
         try {
@@ -443,12 +452,14 @@ public final class RpNamesModule implements OttoExtraModule {
 
                 String title = de.ottoextra.rpnames.tablist.TablistNameFormatter
                         .extractServerTitle(display, profile.name());
-                if (!title.isEmpty()) {
-
-                    RpNamesServices.store().updateTitleIfChanged(profile.name(),
-                            profile.id() != null ? profile.id().toString() : null, title);
+                String uuid = profile.id() == null ? null : profile.id().toString();
+                var store = RpNamesServices.store();
+                var person = store.find(uuid, profile.name()).orElse(null);
+                if (person != null && changedTablistTitle(person, title)) {
+                    store.updateTitleIfChanged(profile.name(), uuid, title);
                 }
             }
+            tablistBaseline = RpNamesServices.store().currentTitleRevision();
             titleSyncFailureLog.onSuccess();
         } catch (Throwable t) {
             if (titleSyncFailureLog.onFailure()) {
@@ -457,9 +468,23 @@ public final class RpNamesModule implements OttoExtraModule {
         }
     }
 
+    /** Re-reading an unchanged tab entry must not roll back a newer chat or GUI observation. */
+    boolean changedTablistTitle(de.ottoextra.rpnames.model.LocalRpProfile person, String title) {
+        if (title.isBlank() || person.locked || person.titleLocked) {
+            tablistTitles.remove(person);
+            return false;
+        }
+        String previous = tablistTitles.put(person, title);
+        // Until the first poll, the raw entry may predate a chat or GUI update.
+        if (previous == null && person.titleRevision > tablistBaseline) return false;
+        return !title.equals(previous);
+    }
+
     @Override
     public void onServerJoin(OttoExtraContext context) {
+        tablistTitles.clear();
         RpNamesServices.setActive(true);
+        RpNamesServices.expectOwnJoinGreeting();
         // MoreChatHistory stellt alte Zeilen erst nach dem Join wieder her.
         // Der verzögerte Lauf aktualisiert auch diese Nachrichten mit den
         // inzwischen manuell geänderten RP-Profilen.
@@ -479,11 +504,14 @@ public final class RpNamesModule implements OttoExtraModule {
                             DebugLog.debug("[rpnames] Auto-API-Abgleich: {}", result);
                         }
                     });
+            tablistBaseline = store.currentTitleRevision();
+            titleTickCounter = TITLE_SYNC_INTERVAL_TICKS - 1;
         }
     }
 
     @Override
     public void onDisconnect(OttoExtraContext context) {
+        tablistTitles.clear();
         RpNamesServices.setActive(false);
         historyRefreshTicks = -1;
         de.ottoextra.rpnames.upload.RpNameUploadService.resetObservedSession();

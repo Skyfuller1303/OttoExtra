@@ -103,16 +103,29 @@ public final class LetterTextTools {
             for (int p = 0; p < editor.size(); p++) {
                 int count = visibleCount(editor.get(p));
                 if (boundary < running + count) {
-                    int offset = offsetOfVisible(editor.get(p), boundary - running);
-                    if (offset > 0) {
-                        result.get(p).add(new int[]{offset, k + 1});
-                    }
+                    // A break at the start of an editor page also advances the preview.
+                    int offset = boundary == running ? 0 : offsetOfVisible(editor.get(p), boundary - running);
+                    result.get(p).add(new int[]{offset, k + 1});
                     break;
                 }
                 running += count;
             }
         }
         return result;
+    }
+
+    /** One-based book page at the caret, or zero when no reliable mapping is available. */
+    public static int bookPageAtCursor(List<List<int[]>> breaks, int page, int cursor, int bookCount) {
+        if (bookCount < 1 || page < 0 || page >= breaks.size()) return 0;
+        int current = 1;
+        int last = 1;
+        for (int p = 0; p < breaks.size(); p++) {
+            for (int[] mark : breaks.get(p)) {
+                last = mark[1];
+                if (p < page || (p == page && mark[0] <= cursor)) current = last;
+            }
+        }
+        return last == bookCount ? current : 0;
     }
 
     private static int offsetOfVisible(String value, int visibleIndex) {

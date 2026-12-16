@@ -103,6 +103,9 @@ public final class ChatMessagePipeline {
             @Nullable MessageSignatureData signature,
             @Nullable MessageIndicator indicator,
             boolean incoming) {
+        if (incoming && signature == null && indicator == MessageIndicator.system()) {
+            de.ottoextra.rpnames.RpNamesServices.processOwnJoinGreeting(original, true);
+        }
         ChatSpeakerClassifier.SpeakerKind speakerKind =
                 ChatSpeakerClassifier.classify(original, signature, indicator);
         Text displayed = original;

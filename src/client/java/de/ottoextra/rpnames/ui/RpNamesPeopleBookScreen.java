@@ -88,6 +88,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
     private TextFieldWidget searchField;
     private TextFieldWidget rpNameField;
     private TextFieldWidget titleField;
+    private String loadedTitle = "";
     private TextFieldWidget notesField;
     private InkCheckbox lockCheckbox;
     private InkCheckbox titleLockCheckbox;
@@ -1065,6 +1066,7 @@ public final class RpNamesPeopleBookScreen extends Screen {
         loadingPerson = true;
         rpNameField.setText(profile.hasRpName() ? profile.rpName : "");
         titleField.setText(profile.title == null ? "" : profile.title);
+        loadedTitle = titleField.getText().trim();
         forceRawTitleDisplay = profile.rawTitleDisplay;
         notesField.setText(profile.notes == null ? "" : profile.notes);
         if (lockCheckbox.isChecked() != profile.locked) {
@@ -1195,19 +1197,21 @@ public final class RpNamesPeopleBookScreen extends Screen {
         boolean lock = lockCheckbox.isChecked();
         // The server tablist and API keep re-sending their own title and overwrite unlocked titles.
         // A title the user changed here therefore locks itself, or the edit would silently revert.
-        String previousTitle = selected.title == null ? "" : selected.title;
-        if (!title.isEmpty() && !title.equals(previousTitle) && !titleLockCheckbox.isChecked()) {
+        // A server refresh while the book is open is not an edit of the title field.
+        boolean titleEdited = !title.equals(loadedTitle);
+        if (!title.isEmpty() && titleEdited && !titleLockCheckbox.isChecked()) {
             loadingPerson = true;
             titleLockCheckbox.onPress(null);
             loadingPerson = false;
         }
         LocalRpProfile updated = store.updateManual(selected.accountName, selected.uuid, p -> {
             p.rpName = rpName.isEmpty() ? LocalRpProfile.UNKNOWN_NAME : rpName;
-            p.title = title;
-            p.rawTitleDisplay = forceRawTitleDisplay;
-
+            if (titleEdited || title.equals(p.title)) {
+                p.title = title;
+                p.rawTitleDisplay = forceRawTitleDisplay;
+                p.titleGroup = group;
+            }
             p.titleLocked = titleLockCheckbox.isChecked();
-            p.titleGroup = group;
             p.notes = notes;
             p.colors.chatTitleColor = hex[0];
             p.colors.chatNameColor = hex[1];
@@ -1219,11 +1223,9 @@ public final class RpNamesPeopleBookScreen extends Screen {
             p.showInTablist = showTab;
             p.showInNametag = showTag;
         }, lock);
-        selected = updated;
-        java.util.Arrays.fill(forceBaseColorOverride, false);
         personDirty = false;
+        select(updated);
         refilter();
-        setPeopleEditEnabled(true);
 
         statusLine = Text.translatable("ottoextra.rpbook.saved").getString();
     }

@@ -228,6 +228,11 @@ public final class RegionInfoScreen extends Screen {
         tabVassals.active = tab != Tab.VASSALS;
     }
 
+    private static String vassalName(FactionRecord vassal) {
+        String name = CurrentFief.name(RegionsServices.data(), vassal);
+        return name.isBlank() ? String.valueOf(vassal.name()) : name;
+    }
+
     private void rebuildRowButtons() {
         rowButtons.forEach(this::remove);
         rowButtons.clear();
@@ -238,8 +243,7 @@ public final class RegionInfoScreen extends Screen {
         int y = contentY() + 14 - (int) scroll;
         for (FactionRecord vassal : vassals) {
             if (y + rowH > contentY() && y < contentY() + contentH()) {
-                String target = vassal.region_name() != null && !vassal.region_name().isBlank()
-                        ? vassal.region_name() : vassal.name();
+                String target = vassalName(vassal);
                 ButtonWidget btn = ButtonWidget.builder(
                                 Text.translatable("ottoextra.regions.more"), b ->
                                         client.setScreen(new RegionInfoScreen(target, this)))
@@ -455,8 +459,7 @@ public final class RegionInfoScreen extends Screen {
             } else {
                 ctx.fill(x, y + 2, x + 16, y + 18, 0xFF101820);
             }
-            String name = vassal.region_name() != null && !vassal.region_name().isBlank()
-                    ? vassal.region_name() : String.valueOf(vassal.name());
+            String name = vassalName(vassal);
             ctx.drawText(textRenderer, textRenderer.trimToWidth(name, w - 150), x + 20, y + 2, COL_BODY, true);
             ctx.drawText(textRenderer,
                     Text.translatable("ottoextra.regions.residents", vassal.player_count()).getString(),

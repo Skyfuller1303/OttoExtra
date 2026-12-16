@@ -48,7 +48,7 @@ class RpNamesChatHardeningTest {
     @BeforeEach
     void setUp() throws Exception {
         for (String name : List.of("store", "active", "config", "titles", "hoverParser", "rewriter",
-                "cachedLocalAccount", "cachedLocalProfile", "observedUploader")) {
+                "cachedLocalAccount", "cachedLocalProfile", "observedUploader", "catalog")) {
             Field field = RpNamesServices.class.getDeclaredField(name);
             field.setAccessible(true);
             saved.put(field, field.get(null));
@@ -104,6 +104,26 @@ class RpNamesChatHardeningTest {
         assertFalse(profile().hasRpName(), "rpName: " + profile().rpName);
         assertEquals(KnowledgeState.SEEN, profile().knowledgeState);
         assertTrue(uploads.isEmpty(), uploads.toString());
+    }
+
+    @Test
+    void visibleCatalogTitleIsNotPartOfTheObservedRpName(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var catalog = new de.ottoextra.rpnames.title.TitleCatalogStore();
+        var file = dir.resolve("catalog.json");
+        try (var bundled = getClass().getResourceAsStream("/assets/ottoextra/rpnames/title-catalog-default.json")) {
+            java.nio.file.Files.copy(bundled, file);
+        }
+        var load = catalog.getClass().getDeclaredMethod("reloadAfterRestore", java.nio.file.Path.class);
+        load.setAccessible(true);
+        load.invoke(catalog, file);
+        set("catalog", catalog);
+        RpNamesServices.processChatMessage(sprechen("Prior Olaf Tost"));
+        assertEquals("Olaf Tost", profile().rpName);
+        assertEquals("Prior", profile().title);
+        assertEquals(List.of(ACCOUNT + "=Olaf Tost"), uploads);
+        RpNamesServices.processChatMessage(sprechen("Pilger " + ACCOUNT));
+        assertEquals(1, uploads.size());
     }
 
     @Test

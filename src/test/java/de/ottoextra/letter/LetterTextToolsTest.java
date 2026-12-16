@@ -53,4 +53,22 @@ class LetterTextToolsTest {
         List<List<int[]>> breaks = LetterTextTools.bookBreaks(List.of("abc"), List.of("ab", "xyz"));
         assertTrue(breaks.get(0).isEmpty());
     }
+
+    @Test
+    void cursorFollowsFiveBookPagesAcrossThreeWorkPages() {
+        var breaks = LetterTextTools.bookBreaks(List.of("aa", "bb cc dd", "ee ff"),
+                List.of("aa", "bb", "cc", "dd ee", "ff"));
+        assertEquals(1, LetterTextTools.bookPageAtCursor(breaks, 0, 2, 5));
+        assertEquals(2, LetterTextTools.bookPageAtCursor(breaks, 1, 0, 5));
+        assertEquals(3, LetterTextTools.bookPageAtCursor(breaks, 1, 3, 5));
+        assertEquals(4, LetterTextTools.bookPageAtCursor(breaks, 2, 0, 5));
+        assertEquals(5, LetterTextTools.bookPageAtCursor(breaks, 2, 3, 5));
+    }
+
+    @Test
+    void unalignedPreviewDoesNotInventACursorPage() {
+        var breaks = LetterTextTools.bookBreaks(List.of("abc"), List.of("ab", "xyz"));
+        assertEquals(0, LetterTextTools.bookPageAtCursor(breaks, 0, 1, 2));
+        assertEquals(0, LetterTextTools.bookPageAtCursor(breaks, 0, 1, 0));
+    }
 }

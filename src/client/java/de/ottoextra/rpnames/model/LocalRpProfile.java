@@ -16,6 +16,8 @@ public final class LocalRpProfile {
     public String accountName;
     public String rpName = UNKNOWN_NAME;
     public String title = "";
+    /** Ordering of title observations within this store lifetime. Never persisted as a title lock. */
+    public transient volatile long titleRevision;
     /** Zuletzt von der Spieler-API gelieferter Stand. */
     public String apiState = "";
     public String titleGroup = "";

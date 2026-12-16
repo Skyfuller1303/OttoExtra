@@ -5,6 +5,7 @@ import de.ottoextra.api.model.CompactPlayer;
 import de.ottoextra.api.model.FactionRecord;
 import de.ottoextra.regions.RegionDataService;
 import de.ottoextra.regions.RegionsServices;
+import de.ottoextra.regions.CurrentFief;
 import de.ottoextra.map.PoliticalOverlay;
 import net.minecraft.client.MinecraftClient;
 
@@ -77,9 +78,9 @@ public final class PoliticalStateService {
 
     private void loadPlayers(RegionDataService regions, de.ottoextra.api.OttoExtraApiClient api) {
         try {
-            List<FactionRecord> factionRecords = regions.allFactions();
             api.compactPlayers().whenComplete((players, error) -> {
                 try {
+                    List<FactionRecord> factionRecords = regions.allFactions();
                     if (error == null && players != null) {
                         snapshot = build(regions, factionRecords, players);
                         lastError = "";
@@ -123,7 +124,7 @@ public final class PoliticalStateService {
         Map<String, FactionRecord> raw = new LinkedHashMap<>();
         for (FactionRecord faction : records) {
             if (faction.uuid() == null || faction.uuid().isBlank()) continue;
-            String name = first(faction.region_name(), faction.name(), faction.uuid());
+            String name = first(CurrentFief.name(regions, faction), faction.name(), faction.uuid());
             factions.put(faction.uuid(), new FactionNode(faction.uuid(), name, parent.get(faction.uuid())));
             raw.put(faction.uuid(), faction);
         }

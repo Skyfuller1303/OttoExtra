@@ -84,6 +84,7 @@ public final class SettingsLayout {
                             new Section("ottoextra.cat.general.sec.conditions", List.of(
                                     new Entry("conditions.share", B),
                                     new Entry("conditions.showOthers", B),
+                                    new Entry("conditions.nametagSymbols", B),
                                     new Entry("conditions.hud", B),
                                     new Entry("conditions.effects", B),
                                     new Entry("conditions.effectsSelf", B),

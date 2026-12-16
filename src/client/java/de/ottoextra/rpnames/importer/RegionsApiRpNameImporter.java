@@ -59,14 +59,15 @@ public final class RegionsApiRpNameImporter {
     }
 
     private static CompletableFuture<Result> start(LocalRpIdentityStore store, boolean createMissing, boolean backup) {
+        long requestRevision = store.beginTitleRequest();
         var permit = de.ottoextra.privacy.ConsentPolicy.capture(de.ottoextra.privacy.ConsentPolicy.Purpose.ONLINE_SERVICES);
-        return permit.start(() -> CompletableFuture.supplyAsync(() -> doImport(store, createMissing, backup, permit,
+        return permit.start(() -> CompletableFuture.supplyAsync(() -> doImport(store, createMissing, backup, requestRevision, permit,
                 new de.ottoextra.api.OttoExtraApiRoutes(de.ottoextra.privacy.ConsentPolicy.apiSource(
                         de.ottoextra.config.OttoExtraConfig.active())).compactPlayers())));
     }
 
     private static Result doImport(LocalRpIdentityStore store, boolean createMissing, boolean backup,
-                                  de.ottoextra.privacy.ConsentPermit permit, URI source) {
+                                  long requestRevision, de.ottoextra.privacy.ConsentPermit permit, URI source) {
         Envelope env;
         try {
             HttpClient http = HttpClient.newBuilder()
@@ -93,11 +94,11 @@ public final class RegionsApiRpNameImporter {
         }
 
         java.util.concurrent.atomic.AtomicReference<Result> result = new java.util.concurrent.atomic.AtomicReference<>();
-        permit.commit(() -> result.set(applyImport(store, createMissing, backup, env)));
+        permit.commit(() -> result.set(applyImport(store, createMissing, backup, env, requestRevision)));
         return result.get();
     }
 
-    private static Result applyImport(LocalRpIdentityStore store, boolean createMissing, boolean backup, Envelope env) {
+    private static Result applyImport(LocalRpIdentityStore store, boolean createMissing, boolean backup, Envelope env, long requestRevision) {
         if (backup) {
             store.backup();
         }
@@ -123,7 +124,7 @@ public final class RegionsApiRpNameImporter {
             LocalRpProfile existing = store.find(p.uuid, account).orElse(null);
             if (existing != null) {
                 boolean hadConflict = existing.apiConflict != null;
-                boolean changed = store.importApi(account, p.uuid, rpName, title, apiState);
+                boolean changed = store.importApi(account, p.uuid, rpName, title, apiState, requestRevision);
                 if (changed) {
                     updated++;
                 }
@@ -140,6 +141,7 @@ public final class RegionsApiRpNameImporter {
                 }
                 if (title != null) {
                     profile.title = title;
+                    profile.titleRevision = requestRevision;
                 }
                 profile.apiState = apiState == null ? "" : apiState;
                 profile.knowledgeState = KnowledgeState.API_IMPORTED;

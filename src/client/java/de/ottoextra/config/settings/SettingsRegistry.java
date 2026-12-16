@@ -826,6 +826,8 @@ public final class SettingsRegistry {
                         () -> c.conditions.share, v -> c.conditions.share = v),
                 Option.bool("ottoextra.config.conditions.showOthers", "conditions.showOthers",
                         () -> c.conditions.showOthers, v -> c.conditions.showOthers = v),
+                Option.bool("ottoextra.config.conditions.nametagSymbols", "conditions.nametagSymbols",
+                        () -> c.conditions.nametagSymbols, v -> c.conditions.nametagSymbols = v),
                 Option.bool("ottoextra.config.conditions.hud", "conditions.hud",
                         () -> c.conditions.hud, v -> c.conditions.hud = v),
                 Option.bool("ottoextra.config.conditions.effects", "conditions.effects",

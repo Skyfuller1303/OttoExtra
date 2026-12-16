@@ -345,6 +345,8 @@ final class ServerProfileHeadClick {
                         p.apiState = state;
                     }
                 }, lock);
+        RpNamesServices.store().updateTitleIfChanged(target.account(),
+                previous == null ? target.uuid() : previous.uuid, title);
         client.player.sendMessage(Text.translatable("ottoextra.rpnames.player_menu.meet.done",
                 title.isBlank() ? rpName : title + " " + rpName).formatted(Formatting.GRAY), false);
         return true;

@@ -204,6 +204,25 @@ class LocalRpIdentityStoreTest {
     }
 
     @Test
+    void sameLiveTitleConfirmsApiTitleAndPreventsLaterStaleApiRollback() {
+        var store = new LocalRpIdentityStore(false);
+        try {
+            var profile = store.ensureSeen("Player", null,
+                    de.ottoextra.rpnames.model.RpNameSource.SEEN_ONLINE);
+            store.importApi("Player", null, "Name", "Alter Titel", "Adlige");
+            long pending = store.beginTitleRequest();
+            store.updateTitleIfChanged("Player", null, "Alter Titel");
+            store.importApi("Player", null, "Name", "Veralteter Titel", "Adlige", pending);
+            assertEquals("Alter Titel", profile.title);
+            long older = store.beginTitleRequest();
+            long fresh = store.beginTitleRequest();
+            store.importApi("Player", null, "Name", "Neuer Titel", "Adlige", fresh);
+            store.importApi("Player", null, "Name", "Alter Titel", "Adlige", older);
+            assertEquals("Neuer Titel", profile.title);
+        } finally { store.shutdown(); }
+    }
+
+    @Test
     void explicitTitleLockBlocksAllAutomaticTitleSourcesUntilItIsCleared() {
         var store = new LocalRpIdentityStore(false);
         try {

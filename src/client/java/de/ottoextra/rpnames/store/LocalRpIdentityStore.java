@@ -63,6 +63,8 @@ public final class LocalRpIdentityStore {
     private final Path recoveryBackupsDir;
     private volatile ScheduledFuture<?> pendingSave;
     private volatile boolean dirty = false;
+    private long titleSequence;
+
     private volatile boolean persistenceBlocked = false;
     private volatile RepairResult lastRepairResult =
             new RepairResult(RepairStatus.NO_DATA, null, null, 0);
@@ -498,6 +500,7 @@ public final class LocalRpIdentityStore {
         }
         if (!keep.hasTitle() && dupe.hasTitle()) {
             keep.title = dupe.title;
+            keep.titleRevision = dupe.titleRevision;
             keep.titleGroup = dupe.titleGroup;
         }
         if ((keep.apiState == null || keep.apiState.isBlank())
@@ -551,12 +554,18 @@ public final class LocalRpIdentityStore {
                 changed = true;
             }
         }
-        if (canUpdateTitle(profile) && title != null && !title.isBlank() && !title.equals(profile.title)) {
-            profile.title = title;
-            if (titleGroup != null && !titleGroup.isBlank()) {
-                profile.titleGroup = titleGroup;
+        if (canUpdateTitle(profile) && title != null && !title.isBlank()) {
+            if (!title.equals(profile.title)) {
+                profile.title = title;
+                changed = true;
             }
-            changed = true;
+            profile.titleRevision = ++titleSequence;
+            if (titleGroup != null && !titleGroup.isBlank()) {
+                if (!titleGroup.equals(profile.titleGroup)) {
+                    profile.titleGroup = titleGroup;
+                    changed = true;
+                }
+            }
         }
         if (changed) {
             profile.lastUpdatedAt = now;
@@ -578,9 +587,8 @@ public final class LocalRpIdentityStore {
         if (!canUpdateTitle(profile)) {
             return false;
         }
-        if (t.equals(profile.title == null ? "" : profile.title)) {
-            return false;
-        }
+        profile.titleRevision = ++titleSequence;
+        if (t.equals(profile.title)) return false;
         profile.title = t;
         profile.lastUpdatedAt = System.currentTimeMillis();
         saveSoon();
@@ -605,8 +613,12 @@ public final class LocalRpIdentityStore {
         // Editing an existing record is not a new observation of the name owner.
         LocalRpProfile profile = find(uuid, accountName)
                 .orElseGet(() -> ensureSeen(accountName, uuid, RpNameSource.SEEN_ONLINE));
+        String titleBeforeEdit = profile.title;
         edit.accept(profile);
         profile.repair();
+        if (!java.util.Objects.equals(titleBeforeEdit, profile.title)) {
+            profile.titleRevision = ++titleSequence;
+        }
         profile.knowledgeState = lock ? KnowledgeState.MANUAL_LOCKED : KnowledgeState.MANUAL;
         profile.locked = lock;
         profile.source = RpNameSource.MANUAL_EDIT;
@@ -645,9 +657,12 @@ public final class LocalRpIdentityStore {
             changed = true;
         }
         if (title != null && !title.isBlank() && canUpdateTitle(profile)
-                && (!userSet || !profile.hasTitle()) && !title.equals(profile.title)) {
-            profile.title = title;
-            changed = true;
+                && (!userSet || !profile.hasTitle())) {
+            if (!title.equals(profile.title)) {
+                profile.title = title;
+                changed = true;
+            }
+            profile.titleRevision = ++titleSequence;
         }
         String newState = state == null ? "" : state.trim();
         boolean stateEmpty = profile.apiState == null || profile.apiState.isBlank();
@@ -670,8 +685,22 @@ public final class LocalRpIdentityStore {
         return changed;
     }
 
+    public synchronized long currentTitleRevision() {
+        return titleSequence;
+    }
+
+    /** Reserve the order before dispatching a request, independent of its completion time. */
+    public synchronized long beginTitleRequest() {
+        return ++titleSequence;
+    }
+
     public synchronized boolean importApi(String accountName, String uuid, String rpName,
                                           String title, String state) {
+        return importApi(accountName, uuid, rpName, title, state, beginTitleRequest());
+    }
+
+    public synchronized boolean importApi(String accountName, String uuid, String rpName,
+                                          String title, String state, long requestRevision) {
         rpName = de.ottoextra.rpnames.model.RpIdentityText.sanitize(rpName);
         title = de.ottoextra.rpnames.model.RpIdentityText.sanitize(title);
         LocalRpProfile profile = find(uuid, accountName).orElse(null);
@@ -693,9 +722,13 @@ public final class LocalRpIdentityStore {
             profile.apiState = apiState;
             recorded = true;
         }
-        if (canUpdateTitle(profile) && title != null && !title.isBlank() && !title.equals(profile.title)) {
-            profile.title = title;
-            recorded = true;
+        if (canUpdateTitle(profile) && title != null && !title.isBlank()
+                && requestRevision >= profile.titleRevision) {
+            profile.titleRevision = requestRevision;
+            if (!title.equals(profile.title)) {
+                profile.title = title;
+                recorded = true;
+            }
         }
         if (profile.locked || !profile.knowledgeState.allowsAutomaticUpdates()) {
             if (recorded) {
@@ -779,6 +812,7 @@ public final class LocalRpIdentityStore {
         }
         if (title != null && !title.isBlank() && !title.equals(profile.title)) {
             profile.title = title;
+            profile.titleRevision = ++titleSequence;
             changed = true;
         }
         if (titleColorHex != null && !titleColorHex.isBlank()) {
