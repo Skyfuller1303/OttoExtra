@@ -37,6 +37,7 @@ public final class MapModule implements OttoExtraModule {
     public void onInitializeClient(OttoExtraContext context) {
         OttoExtraConfig.Map cfg = context.config().map;
         WorldMapOpenAnimation.register(cfg);
+        ClientTickEvents.END_CLIENT_TICK.register(PaintedMapRenderer::uploadPendingLayer);
 
         if (!XaeroMapBridge.isWorldmapInstalled()) {
             DebugLog.debug("[map] Xaero World Map nicht installiert — Overlay inaktiv.");
@@ -72,7 +73,7 @@ public final class MapModule implements OttoExtraModule {
             var regionData = RegionsServices.data();
             if (context.isOnOttonien() && regionData != null
                     && mapOpenSyncGate.tryAcquire()) {
-                regionData.refreshNow();
+                regionData.queueMapRefresh();
             }
             LehenPolygonStore.ensureLoaded();
             PoliticalOverlay.clearSelection();
@@ -249,6 +250,11 @@ public final class MapModule implements OttoExtraModule {
 
         }
         return false;
+    }
+
+    @Override
+    public void onClientStop(OttoExtraContext context) {
+        PaintedMapRenderer.onResourceReload();
     }
 
     @Override

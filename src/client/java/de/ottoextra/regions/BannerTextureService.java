@@ -22,12 +22,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 public final class BannerTextureService {
 
     private static final long FAILED_RETRY_NANOS = Duration.ofSeconds(45).toNanos();
     private static final long REFRESH_INTERVAL_NANOS = Duration.ofMinutes(20).toNanos();
 
+    private static final Executor IO = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("ottoextra-banner-io").factory());
     private final OttoExtraApiClient api;
     private final Map<String, Identifier> texturesByUuid = new ConcurrentHashMap<>();
     private final BannerTextureBudget textureBudget;
@@ -83,19 +87,10 @@ public final class BannerTextureService {
             return Optional.empty();
         }
 
-        Path cached = OttoExtraPaths.bannersCache().resolve(uuid + ".png");
-        if (Files.exists(cached)) {
-            if (bannerRemoved) {
-                deleteCacheFiles(uuid);
-            } else {
-                registerFromDisk(uuid, cached);
-                maybeRefresh(uuid, relative);
-                return Optional.empty();
-            }
-        }
+        if (!bannerRemoved) return requestCached(uuid, relative);
+        IO.execute(() -> deleteCacheFiles(uuid));
 
-        if (bannerRemoved
-                && faction.banner_name() != null && !faction.banner_name().isBlank()) {
+        if (faction.banner_name() != null && !faction.banner_name().isBlank()) {
 
             Identifier bundled = bundledBanner(faction.banner_name());
             inFlight.remove(uuid);
@@ -106,7 +101,8 @@ public final class BannerTextureService {
             markFailed(uuid);
             return Optional.empty();
         }
-        return startDownload(uuid, relative);
+        markFailed(uuid);
+        return Optional.empty();
     }
 
     public Optional<Identifier> bannerForPath(String cacheKey, String relativePath) {
@@ -124,31 +120,46 @@ public final class BannerTextureService {
         if (!beginLoad(key)) {
             return Optional.empty();
         }
-        Path cached = OttoExtraPaths.bannersCache().resolve(key + ".png");
-        if (Files.exists(cached)) {
-            registerFromDisk(key, cached);
-            maybeRefresh(key, relativePath);
-            return Optional.empty();
-        }
-        return startDownload(key, relativePath);
+        return requestCached(key, relativePath);
     }
 
-    private Optional<Identifier> startDownload(String uuid, String relative) {
+    private Optional<Identifier> requestCached(String key, String relative) {
         var permit = ConsentPolicy.capture(ConsentPolicy.Purpose.EXTERNAL_IMAGES);
-        if (!permit.valid()) {
-            inFlight.remove(uuid);
-            return Optional.empty();
-        }
-        download(uuid, relative, permit);
+        IO.execute(() -> {
+            try {
+                Path cached = OttoExtraPaths.bannersCache().resolve(key + ".png");
+                if (Files.isRegularFile(cached)) {
+                    // Reading an existing local cache needs no network consent.
+                    byte[] bytes = de.ottoextra.privacy.PngLimits.read(cached, 5 * 1024 * 1024, 1024);
+                    registerBytes(key, bytes, null, readSourceMarker(key));
+                } else if (permit.valid()) {
+                    download(key, relative, permit);
+                } else {
+                    markFailed(key);
+                }
+            } catch (Exception failure) {
+                markFailed(key);
+            }
+        });
         return Optional.empty();
     }
 
     private void maybeRefresh(String key, String relativePath) {
-        var permit = ConsentPolicy.capture(ConsentPolicy.Purpose.EXTERNAL_IMAGES);
-        if (!permit.valid() || relativePath == null || relativePath.isBlank()) return;
+        if (relativePath == null || relativePath.isBlank()) return;
         boolean changed = BannerSourcePolicy.needsImmediateRefresh(sourceByKey.get(key), relativePath);
         if (!beginRefresh(key, changed)) return;
-        download(key, relativePath, permit);
+        var permit = ConsentPolicy.capture(ConsentPolicy.Purpose.EXTERNAL_IMAGES);
+        if (!permit.valid()) {
+            markFailed(key);
+            return;
+        }
+        IO.execute(() -> {
+            try {
+                download(key, relativePath, permit);
+            } catch (RuntimeException failure) {
+                markFailed(key);
+            }
+        });
     }
 
     private static boolean isDynamicBanner(Identifier id) {
@@ -162,7 +173,6 @@ public final class BannerTextureService {
         refreshedAtNanos.remove(key);
         retryAfterNanos.remove(key);
         textureBudget.release(key);
-        deleteCacheFiles(key);
         if (evicted != null && isDynamicBanner(evicted)) {
             MinecraftClient client = MinecraftClient.getInstance();
             if (client != null) client.execute(() -> client.getTextureManager().destroyTexture(evicted));
@@ -198,7 +208,7 @@ public final class BannerTextureService {
             markFailed(key);
             return;
         }
-        permit.start(() -> api.downloadBinary(uri)).whenComplete((bytes, error) -> {
+        permit.start(() -> api.downloadBinary(uri)).whenCompleteAsync((bytes, error) -> {
             if (!permit.valid()) {
                 inFlight.remove(key);
                 refreshedAtNanos.remove(key);
@@ -210,7 +220,14 @@ public final class BannerTextureService {
             }
             try {
                 Path cached = OttoExtraPaths.bannersCache().resolve(key + ".png");
-                permit.commitIo(() -> de.ottoextra.privacy.CacheBudget.write(cached, bytes.length, () -> {
+                // A regular refresh usually returns the same image. Avoid rewriting and uploading it.
+                if (texturesByUuid.containsKey(key) && BannerSourcePolicy.normalize(relativePath).equals(sourceByKey.get(key))
+                        && matchesCache(cached, bytes)) {
+                    refreshedAtNanos.put(key, System.nanoTime());
+                    inFlight.remove(key);
+                    return;
+                }
+                de.ottoextra.privacy.CacheBudget.write(cached, bytes.length, () -> permit.commitIo(() -> {
                     Files.createDirectories(cached.getParent());
                     Path tmp = Files.createTempFile(cached.getParent(), key + "-", ".tmp");
                     try {
@@ -220,16 +237,24 @@ public final class BannerTextureService {
                         } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
                             Files.move(tmp, cached, StandardCopyOption.REPLACE_EXISTING);
                         }
-                        writeSourceMarker(key, relativePath);
                         refreshedAtNanos.put(key, System.nanoTime());
                     } finally { Files.deleteIfExists(tmp); }
                 }));
+                writeSourceMarker(key, relativePath, permit);
                 registerBytes(key, bytes, permit, relativePath);
             } catch (Exception failure) {
-                inFlight.remove(key);
-                refreshedAtNanos.remove(key);
+                markFailed(key);
             }
-        });
+        }, IO);
+    }
+
+    private static boolean matchesCache(Path file, byte[] bytes) {
+        try {
+            return Files.isRegularFile(file) && Files.size(file) == bytes.length
+                    && java.util.Arrays.equals(bytes, de.ottoextra.privacy.PngLimits.read(file, 5 * 1024 * 1024, 1024));
+        } catch (java.io.IOException ignored) {
+            return false;
+        }
     }
 
     private boolean retryBlocked(String key) {
@@ -245,9 +270,9 @@ public final class BannerTextureService {
     }
 
     private void markFailed(String key) {
-        inFlight.remove(key);
         refreshedAtNanos.remove(key);
         retryAfterNanos.put(key, System.nanoTime() + FAILED_RETRY_NANOS);
+        inFlight.remove(key);
     }
 
     private boolean beginLoad(String key) {
@@ -269,13 +294,12 @@ public final class BannerTextureService {
         return true;
     }
 
-    private static void writeSourceMarker(String key, String relativePath) {
+    private static void writeSourceMarker(String key, String relativePath, ConsentPermit permit) {
         try {
             Path src = OttoExtraPaths.bannersCache().resolve(key + ".src");
-            Files.createDirectories(src.getParent());
             String source = relativePath == null ? "" : relativePath;
             de.ottoextra.privacy.CacheBudget.write(src, source.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
-                    () -> Files.writeString(src, source));
+                    () -> permit.commitIo(() -> Files.writeString(src, source)));
         } catch (Exception ignored) {
 
         }
@@ -289,51 +313,35 @@ public final class BannerTextureService {
         return exists ? id : null;
     }
 
-    private void registerFromDisk(String uuid, Path file) {
-        try {
-            byte[] bytes = de.ottoextra.privacy.PngLimits.read(file, 5 * 1024 * 1024, 1024);
-            if (!isPng(bytes)) {
-                inFlight.remove(uuid);
-                markFailed(uuid);
-                return;
-            }
-            // Reading an existing local cache needs no network consent.
-            registerBytes(uuid, bytes, null, readSourceMarker(uuid));
-        } catch (Exception e) {
-            inFlight.remove(uuid);
-            markFailed(uuid);
-        }
-    }
-
-    private void registerBytes(String uuid, byte[] bytes, ConsentPermit permit, String source) {
+    private void registerBytes(String uuid, byte[] bytes, ConsentPermit permit, String source) throws java.io.IOException {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null) {
             inFlight.remove(uuid);
             return;
         }
+        if (permit != null) permit.require();
+        de.ottoextra.privacy.PngLimits.check(bytes, 5 * 1024 * 1024, 1024);
+        NativeImage image = NativeImage.read(bytes);
         client.execute(() -> {
+            NativeImageBackedTexture texture = null;
+            boolean registered = false;
             try {
                 if (permit != null) permit.require();
-                de.ottoextra.privacy.PngLimits.check(bytes, 5 * 1024 * 1024, 1024);
-                NativeImage image = NativeImage.read(bytes);
-                NativeImageBackedTexture texture =
-                        new NativeImageBackedTexture(() -> "ottoextra-banner-" + uuid, image);
                 Identifier id = OttoExtra.id("dynamic/banners/" + uuid);
                 long decodedBytes = (long) image.getWidth() * image.getHeight() * 4;
-                Runnable register = () -> {
-                    client.getTextureManager().registerTexture(id, texture);
-                    retainTexture(uuid, id, decodedBytes);
-                    String known = BannerSourcePolicy.normalize(source);
-                    if (known.isEmpty()) sourceByKey.remove(uuid); else sourceByKey.put(uuid, known);
-                    retryAfterNanos.remove(uuid);
-                };
-                try {
-                    if (permit == null) register.run(); else permit.commit(register);
-                } catch (RuntimeException failure) {
-                    texture.close();
-                    throw failure;
-                }
+                texture = new NativeImageBackedTexture(() -> "ottoextra-banner-" + uuid, image);
+                NativeImageBackedTexture ready = texture;
+                Runnable register = () -> client.getTextureManager().registerTexture(id, ready);
+                if (permit == null) register.run(); else permit.commit(register);
+                registered = true;
+                retainTexture(uuid, id, decodedBytes);
+                String known = BannerSourcePolicy.normalize(source);
+                if (known.isEmpty()) sourceByKey.remove(uuid); else sourceByKey.put(uuid, known);
+                retryAfterNanos.remove(uuid);
             } catch (Throwable t) {
+                if (!registered) {
+                    if (texture != null) texture.close(); else image.close();
+                }
                 markFailed(uuid);
                 DebugLog.debug("[regions] Banner-Textur fehlgeschlagen ({}): {}", uuid, t.toString());
             } finally {

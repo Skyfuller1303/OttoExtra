@@ -52,9 +52,18 @@ public final class BannerCacheClientTest implements FabricClientGameTest {
                 OttoExtraConfig config = OttoExtraConfig.active();
                 ConsentPolicy.decide(config, ConsentPolicy.Purpose.EXTERNAL_IMAGES, false,
                         ConsentPolicy.scope(config, ConsentPolicy.Purpose.EXTERNAL_IMAGES));
+            });
+            // Cache reads and PNG decoding are asynchronous. Repeated frames must populate all slots.
+            ctx.waitFor(client -> {
+                boolean ready = true;
+                for (int i = 0; i < 80; i++) {
+                    ready &= banners.bannerForPath(prefix + i, "uploads/local-fixture.png").isPresent();
+                }
+                return ready;
+            }, 1200);
+            ctx.runOnClient(client -> {
                 for (int i = 0; i < 80; i++) {
                     String key = prefix + i;
-                    banners.bannerForPath(key, "uploads/local-fixture.png");
                     Identifier id = banners.bannerForPath(key, "uploads/local-fixture.png")
                             .orElseThrow(() -> new AssertionError("Local banner blocked at " + key));
                     if (!(client.getTextureManager().getTexture(id) instanceof NativeImageBackedTexture))
@@ -73,18 +82,22 @@ public final class BannerCacheClientTest implements FabricClientGameTest {
                 Files.copy(files.get(i), file);
                 files.add(file);
             }
-            ctx.runOnClient(client -> {
-                BannerTextureService small = new BannerTextureService(api,
-                        new BannerTextureBudget(3, 128 * 1024));
-                for (int i = 0; i < 3; i++) small.bannerForPath(prefix + "lru-" + i, "uploads/local-fixture.png");
+            BannerTextureService small = new BannerTextureService(api,
+                    new BannerTextureBudget(3, 128 * 1024));
+            for (int i = 0; i < 3; i++) awaitBanner(ctx, small, prefix + "lru-" + i);
+            NativeImageBackedTexture old = ctx.computeOnClient(client -> {
                 Identifier victim = small.bannerForPath(prefix + "lru-1", "uploads/local-fixture.png").orElseThrow();
-                NativeImageBackedTexture old = (NativeImageBackedTexture) client.getTextureManager().getTexture(victim);
                 // Touch 0 and 2 so banner 1 is the least recently used.
                 small.bannerForPath(prefix + "lru-0", "uploads/local-fixture.png");
                 small.bannerForPath(prefix + "lru-2", "uploads/local-fixture.png");
-                small.bannerForPath(prefix + "lru-3", "uploads/local-fixture.png");
+                return (NativeImageBackedTexture) client.getTextureManager().getTexture(victim);
+            });
+            awaitBanner(ctx, small, prefix + "lru-3");
+            ctx.runOnClient(client -> {
                 if (old.getImage() != null) throw new AssertionError("Eviction leaked native image/GPU texture");
-                small.bannerForPath(prefix + "lru-1", "uploads/local-fixture.png");
+            });
+            awaitBanner(ctx, small, prefix + "lru-1");
+            ctx.runOnClient(client -> {
                 Identifier reloaded = small.bannerForPath(prefix + "lru-1", "uploads/local-fixture.png").orElseThrow();
                 NativeImageBackedTexture fresh = (NativeImageBackedTexture) client.getTextureManager().getTexture(reloaded);
                 if (fresh == old || fresh.getImage() == null) throw new AssertionError("Evicted banner could not reload from disk");
@@ -99,6 +112,10 @@ public final class BannerCacheClientTest implements FabricClientGameTest {
             });
             for (Path file : files) try { Files.deleteIfExists(file); } catch (Exception ignored) { }
         }
+    }
+
+    private static void awaitBanner(ClientGameTestContext ctx, BannerTextureService service, String key) {
+        ctx.waitFor(client -> service.bannerForPath(key, "uploads/local-fixture.png").isPresent(), 400);
     }
 
     private static final class Grid extends Screen {

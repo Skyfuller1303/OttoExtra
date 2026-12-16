@@ -21,6 +21,20 @@ class CacheBudgetTest {
         CacheBudget.write(directory, target, 3, () -> Files.writeString(target, "new"));
         assertEquals("new", Files.readString(target));
     }
+    @Test void linkedFilesAreStillRejectedWhenUsingWalkerAttributes() throws Exception {
+        Path original = Files.writeString(directory.resolve("old.png"), "original");
+        Files.createSymbolicLink(directory.resolve("link.png"), original);
+        assertThrows(java.io.IOException.class, () -> CacheBudget.write(directory,
+                directory.resolve("new.png"), 3, () -> fail("Must not write")));
+    }
+
+    @Test void replacingFileOnlyCountsItsNewSize() throws Exception {
+        Path existing = Files.writeString(directory.resolve("old.png"), "abc");
+        var written = new AtomicBoolean();
+        CacheBudget.write(directory, existing, CacheBudget.MAX_BYTES, () -> written.set(true));
+        assertTrue(written.get());
+    }
+
     @Test void outsideDestinationIsRejectedBeforeWrite() {
         assertThrows(java.io.IOException.class, () -> CacheBudget.write(directory,
                 directory.resolve("../outside"), 1, () -> fail("Must not write")));

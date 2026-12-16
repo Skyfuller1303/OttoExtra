@@ -5,7 +5,6 @@ import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.DepthTestFunction;
-import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.ProjectionType;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -27,8 +26,6 @@ import net.minecraft.client.render.ProjectionMatrix2;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.texture.AbstractTexture;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.client.texture.TextureManager;
 import net.minecraft.util.Identifier;
 import org.joml.Matrix4f;
@@ -78,7 +75,7 @@ public final class PaintedMapRenderer {
     private static ProjectionMatrix2 guiOrtho;
     private static int copyW = -1;
     private static int copyH = -1;
-    private static boolean texturesRegistered = false;
+    private static final PaintedMapTextures TEXTURES = new PaintedMapTextures();
 
     private PaintedMapRenderer() {
     }
@@ -145,7 +142,6 @@ public final class PaintedMapRenderer {
 
     private static void invalidateGpu() {
         pipeline = null;
-        texturesRegistered = false;
         try {
             releaseCopyTexture();
         } catch (Throwable ignored) {
@@ -185,7 +181,7 @@ public final class PaintedMapRenderer {
         }
         MinecraftClient client = MinecraftClient.getInstance();
         try {
-            ensureResources(client);
+            if (appearanceScale >= 5.8 || !ensureResources(client)) return;
             worldmapRecovered();
 
             if (DEBUG_SIMPLE_DRAW
@@ -193,13 +189,6 @@ public final class PaintedMapRenderer {
                 renderBackground(view, screenW, screenH, appearanceScale, flippedFramebuffer);
                 return;
             }
-
-            Framebuffer fb = client.getFramebuffer();
-            int fbW = fb.textureWidth;
-            int fbH = fb.textureHeight;
-            ensureCopyTexture(fbW, fbH);
-            CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-            encoder.copyTextureToTexture(fb.getColorAttachment(), copyTexture, 0, 0, 0, 0, 0, fbW, fbH);
 
             double eff = view.effScale();
             double adjCamX = (view.cameraX() - 65.0) / 0.98;
@@ -239,18 +228,29 @@ public final class PaintedMapRenderer {
             // HUD/coordinates have not been drawn yet in Xaero's framebuffer.
             float hudGuard = flippedFramebuffer ? 0f : (float) (14.0 * client.getWindow().getScaleFactor());
             float fullCover = fullCoverBlend(appearanceScale);
-            writeParams((float) adjScaleX, hudGuard, night, detailBlend, upperAlpha, lowerAlpha,
-                    overallAlpha, fullCover);
-
-            Identifier upperTex = appearanceScale > 0.15 ? TEX_UPPER_HIRES : TEX_UPPER;
+            if (fullCover < 1f) {
+                Framebuffer fb = client.getFramebuffer();
+                ensureCopyTexture(fb.textureWidth, fb.textureHeight);
+                RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
+                        fb.getColorAttachment(), copyTexture, 0, 0, 0, 0, 0, fb.textureWidth, fb.textureHeight);
+            }
+            Identifier base = lowerFor(client, detailBlend, false);
+            Identifier upperTex = upperFor(client, appearanceScale, upperAlpha);
+            writeParams((float) adjScaleX, hudGuard, night, detailBlend, upperTex == null ? 0f : upperAlpha,
+                    lowerAlpha, overallAlpha, fullCover);
             withGuiOrtho(client, () ->
-                    drawQuad(client, upperTex, screenW, screenH, uLeft, uRight, vTop, vBottom));
+                    drawQuad(client, base, upperTex, fullCover >= 1f, screenW, screenH, uLeft, uRight, vTop, vBottom));
         } catch (Throwable t) {
             worldmapFailure(t);
         }
     }
 
+    static void uploadPendingLayer(MinecraftClient client) {
+        TEXTURES.tick(client);
+    }
+
     public static void onResourceReload() {
+        TEXTURES.reset();
         invalidateGpu();
         worldmapFailed = false;
         worldmapRetryCooldown = 0;
@@ -258,7 +258,8 @@ public final class PaintedMapRenderer {
         minimapRetryCooldown = 0;
     }
 
-    private static void ensureResources(MinecraftClient client) {
+    private static boolean ensureResources(MinecraftClient client) {
+        if (!TEXTURES.request(client, TEX_LOWER)) return false;
         if (pipeline == null) {
             pipeline = RenderPipeline.builder()
                     .withLocation(OttoExtra.id("pipeline/map_composite"))
@@ -282,35 +283,26 @@ public final class PaintedMapRenderer {
                     () -> "ottoextra map params",
                     GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, 32L);
         }
-        if (!texturesRegistered) {
-
-            loadMapTexture(client, TEX_LOWER);
-            loadMapTexture(client, TEX_NODETAILS);
-            loadMapTexture(client, TEX_UPPER);
-            loadMapTexture(client, TEX_UPPER_HIRES);
-            texturesRegistered = true;
-            DebugLog.debug("[map] Gemalte-Karte-Texturen geladen.");
-        }
         if (mapSampler == null) {
             mapSampler = RenderSystem.getDevice().createSampler(
                     AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
                     FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.empty());
         }
+        return true;
     }
 
-    private static void loadMapTexture(MinecraftClient client, Identifier id) {
-
-        String path = "/assets/" + id.getNamespace() + "/" + id.getPath();
-        try (var stream = PaintedMapRenderer.class.getResourceAsStream(path)) {
-            if (stream == null) {
-                throw new IllegalStateException("Resource fehlt: " + path);
-            }
-            NativeImage image = NativeImage.read(stream);
-            client.getTextureManager().registerTexture(id,
-                    new NativeImageBackedTexture(id::toString, image));
-        } catch (Exception e) {
-            throw new IllegalStateException("Karten-Textur " + id + ": " + e.getMessage(), e);
+    private static Identifier lowerFor(MinecraftClient client, float detail, boolean simple) {
+        if ((simple ? detail <= 0.5f : detail < 1f) && TEXTURES.request(client, TEX_NODETAILS)) {
+            return TEX_NODETAILS;
         }
+        return TEX_LOWER;
+    }
+
+    private static Identifier upperFor(MinecraftClient client, double scale, float alpha) {
+        if (alpha <= 0f) return null;
+        if (scale > 0.15 && RenderSystem.getDevice().getMaxTextureSize() >= 8000
+                && TEXTURES.request(client, TEX_UPPER_HIRES)) return TEX_UPPER_HIRES;
+        return TEXTURES.request(client, TEX_UPPER) ? TEX_UPPER : null;
     }
 
     private static void ensureCopyTexture(int w, int h) {
@@ -359,7 +351,8 @@ public final class PaintedMapRenderer {
         return 1f - t * t * (3f - 2f * t);
     }
 
-    private static void drawQuad(MinecraftClient client, Identifier upperTexId, int screenW, int screenH,
+    private static void drawQuad(MinecraftClient client, Identifier base, Identifier upperTexId,
+                                 boolean fullCover, int screenW, int screenH,
                                  float uL, float uR, float vT, float vB) {
         BufferBuilder buffer = Tessellator.getInstance()
                 .begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_TEXTURE);
@@ -370,8 +363,8 @@ public final class PaintedMapRenderer {
 
         TextureManager tm = client.getTextureManager();
         AbstractTexture lower = tm.getTexture(TEX_LOWER);
-        AbstractTexture nodetails = tm.getTexture(TEX_NODETAILS);
-        AbstractTexture upper = tm.getTexture(upperTexId);
+        AbstractTexture nodetails = tm.getTexture(base);
+        AbstractTexture upper = upperTexId == null ? lower : tm.getTexture(upperTexId);
 
         Framebuffer target = client.getFramebuffer();
         GpuTextureView colorTarget = RenderSystem.outputColorTextureOverride != null
@@ -402,7 +395,9 @@ public final class PaintedMapRenderer {
                 RenderSystem.bindDefaultUniforms(pass);
                 pass.setUniform("MapParams", paramsBuffer.slice(0, 32));
                 pass.bindTexture("Sampler0", lower.getGlTextureView(), mapSampler);
-                pass.bindTexture("Sampler1", copyView, copySampler);
+                // Full cover does not sample the terrain. Bind a valid fallback without copying a framebuffer.
+                pass.bindTexture("Sampler1", fullCover ? lower.getGlTextureView() : copyView,
+                        fullCover ? mapSampler : copySampler);
                 pass.bindTexture("Sampler2", upper.getGlTextureView(), mapSampler);
                 pass.bindTexture("Sampler3", nodetails.getGlTextureView(), mapSampler);
                 pass.setIndexBuffer(indexBuffer, shapeIndex.getIndexType());
@@ -425,7 +420,7 @@ public final class PaintedMapRenderer {
         }
         MinecraftClient client = MinecraftClient.getInstance();
         try {
-            ensureResources(client);
+            if (!ensureResources(client)) return;
             minimapRecovered();
             double cx = (MAP_MIN_X + MAP_MAX_X) / 2.0 - 650.0 + userOffsetX;
             double cz = (MAP_MIN_Z + MAP_MAX_Z) / 2.0 + 150.0 + userOffsetZ;
@@ -621,7 +616,7 @@ public final class PaintedMapRenderer {
         }
         MinecraftClient client = MinecraftClient.getInstance();
         try {
-            ensureResources(client);
+            if (appearanceScale >= 5.8 || !ensureResources(client)) return;
             worldmapRecovered();
 
             double eff = view.effScale();
@@ -650,8 +645,8 @@ public final class PaintedMapRenderer {
             }
 
             TextureManager tm = client.getTextureManager();
-            AbstractTexture lowerTex = tm.getTexture(detailBlend > 0.5f ? TEX_LOWER : TEX_NODETAILS);
-            AbstractTexture upperTex = tm.getTexture(appearanceScale > 0.15 ? TEX_UPPER_HIRES : TEX_UPPER);
+            AbstractTexture lowerTex = tm.getTexture(lowerFor(client, detailBlend, true));
+            Identifier upperTex = upperFor(client, appearanceScale, upperAlpha);
             float top = flippedFramebuffer ? screenH - y2 : y1;
             float bottom = flippedFramebuffer ? screenH - y1 : y2;
 
@@ -663,8 +658,8 @@ public final class PaintedMapRenderer {
                 drawImmediateTexturedQuad(client, lowerTex, x1, top, x2, bottom,
                         packColor(0xFF, 0xFF, 0xFF, overallAlpha), flippedFramebuffer);
 
-                if (upperAlpha > 0.02f) {
-                    drawImmediateTexturedQuad(client, upperTex, x1, top, x2, bottom,
+                if (upperTex != null && upperAlpha > 0.02f) {
+                    drawImmediateTexturedQuad(client, tm.getTexture(upperTex), x1, top, x2, bottom,
                             packColor(0xFF, 0xFF, 0xFF, upperAlpha * overallAlpha), flippedFramebuffer);
                 }
             });
@@ -756,7 +751,7 @@ public final class PaintedMapRenderer {
         }
         MinecraftClient client = MinecraftClient.getInstance();
         try {
-            ensureResources(client);
+            if (view.effScale() >= 5.8 || !ensureResources(client)) return;
             worldmapRecovered();
 
             double eff = view.effScale();
@@ -793,14 +788,15 @@ public final class PaintedMapRenderer {
             int fill = 0xFF000000 | (tint(0x6E, night) << 16) | (tint(0x7B, night) << 8) | tint(0x8B, night);
             ctx.fill(0, 0, screenW, screenH, withOverall(fill, overallAlpha));
 
-            Identifier lowerTex = detailBlend > 0.5f ? TEX_LOWER : TEX_NODETAILS;
+            Identifier lowerTex = lowerFor(client, detailBlend, true);
+            Identifier upperTex = upperFor(client, eff, upperAlpha);
             int tintCol = tintColor(night, overallAlpha);
             ctx.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED, lowerTex,
                     x1, y1, 0f, 0f, w, h, w, h, tintCol);
 
-            if (upperAlpha > 0.02f) {
+            if (upperTex != null && upperAlpha > 0.02f) {
                 ctx.drawTexture(net.minecraft.client.gl.RenderPipelines.GUI_TEXTURED,
-                        eff > 0.15 ? TEX_UPPER_HIRES : TEX_UPPER,
+                        upperTex,
                         x1, y1, 0f, 0f, w, h, w, h, tintColor(night, upperAlpha * overallAlpha));
             }
         } catch (Throwable t) {

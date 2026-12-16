@@ -62,6 +62,39 @@ class RegionSyncLifecycleTest {
         }
     }
 
+    @Test
+    void uiPrefetchRunsOffCallerAndDropsTasksFromOldConnections(@TempDir Path dir) throws Exception {
+        var calls = new CopyOnWriteArrayList<String>();
+        var caller = Thread.currentThread();
+        var api = (OttoExtraApiClient) Proxy.newProxyInstance(OttoExtraApiClient.class.getClassLoader(),
+                new Class<?>[]{OttoExtraApiClient.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("bootstrap")) return CompletableFuture.completedFuture(envelope(1, "Start"));
+                    calls.add((caller == Thread.currentThread() ? "caller:" : "worker:") + method.getName());
+                    return new CompletableFuture<>();
+                });
+        var service = new RegionDataService(api, 30, dir.resolve("snapshot.json"));
+        var field = RegionDataService.class.getDeclaredField("scheduler");
+        field.setAccessible(true);
+        var scheduler = (ScheduledExecutorService) field.get(service);
+        try {
+            service.onServerJoin(false);
+            service.prefetchRegion("Nord");
+            service.prefetchRegion("Nord");
+            service.queueMapRefresh();
+            scheduler.submit(() -> {}).get(10, TimeUnit.SECONDS);
+            assertEquals(List.of("worker:regionByName", "worker:sync"), calls);
+            synchronized (service) {
+                service.prefetchRegion("Süd");
+                service.onDisconnect();
+            }
+            scheduler.submit(() -> {}).get(10, TimeUnit.SECONDS);
+            assertEquals(2, calls.size());
+        } finally {
+            service.shutdown();
+            assertTrue(scheduler.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
     private static ApiEnvelope envelope(int cursor, String name) {
         return new Gson().fromJson("{\"ok\":true,\"snapshot_complete\":true,\"sync_cursor\":" + cursor
                 + ",\"factions\":[{\"uuid\":\"faction\",\"name\":\"" + name

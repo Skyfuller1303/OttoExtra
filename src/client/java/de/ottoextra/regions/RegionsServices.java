@@ -27,7 +27,8 @@ public final class RegionsServices {
         // Runs on a service thread under the data lock. PoliticalOverlay caches are read on the
         // render thread without synchronization, so invalidate them there.
         service.setChangeListener(() -> {
-            bannerService.invalidateRefresh();
+            // A detail response changes political labels, not the freshness of every PNG.
+            // Source changes still refresh immediately, explicit reloads and joins reset all.
             MinecraftClient client = MinecraftClient.getInstance();
             if (client != null) client.execute(PoliticalOverlay::invalidateGroups);
         });

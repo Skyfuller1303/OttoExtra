@@ -154,7 +154,7 @@ public final class SkinCache {
                         de.ottoextra.privacy.BoundedBody.bytes(1024 * 1024), permit).join();
                 if (resp.statusCode() == 200 && resp.body().length > 0) {
                     de.ottoextra.privacy.PngLimits.check(resp.body(), 1024 * 1024, 256);
-                    permit.commitIo(() -> de.ottoextra.privacy.CacheBudget.write(png, resp.body().length, () -> {
+                    de.ottoextra.privacy.CacheBudget.write(png, resp.body().length, () -> permit.commitIo(() -> {
                         Files.createDirectories(png.getParent());
                         Path tmp = png.resolveSibling(uuid + ".png.tmp");
                         try {

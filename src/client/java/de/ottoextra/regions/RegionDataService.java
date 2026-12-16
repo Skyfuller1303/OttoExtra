@@ -990,6 +990,29 @@ public final class RegionDataService {
         return key.isEmpty() ? Optional.empty() : Optional.ofNullable(regionsByKey.get(key));
     }
 
+    /** UI prefetch must not wait behind a running bootstrap, sync or detail application. */
+    public void queueMapRefresh() {
+        queueRefresh(this::refreshNow);
+    }
+
+    public void prefetchRegion(String regionName) {
+        queueRefresh(() -> requestRegionDetail(regionName));
+    }
+
+    private void queueRefresh(Runnable request) {
+        long connection = bootstrapGeneration.get();
+        if (!connected) return;
+        try {
+            scheduler.execute(() -> {
+                synchronized (this) {
+                    if (connected && connection == bootstrapGeneration.get()) request.run();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            if (!scheduler.isShutdown()) throw stopped;
+        }
+    }
+
     public void requestRegionDetail(String regionName) {
         requestRegionDetailAsync(regionName);
     }
@@ -1171,8 +1194,9 @@ public final class RegionDataService {
         if (f == null || f.uuid() == null || f.uuid().isBlank()) {
             return;
         }
-        factionsByUuid.put(f.uuid(), f);
-        factionUuidByKey.entrySet().removeIf(entry -> entry.getValue().equals(f.uuid()));
+        if (factionsByUuid.put(f.uuid(), f) != null) {
+            factionUuidByKey.entrySet().removeIf(entry -> entry.getValue().equals(f.uuid()));
+        }
         putFactionKey(f.region_name(), f.uuid());
         putFactionKey(f.region_id(), f.uuid());
         putFactionKey(f.name(), f.uuid());
@@ -1207,7 +1231,10 @@ public final class RegionDataService {
                         updated.id(), updated.region_ref(), updated.region_id())
                 .map(RegionNameKeys::normalize).filter(key -> !key.isEmpty()).toList();
         if (stableKeys.isEmpty()) return;
-        List<RegionRecord> previous = regionsByKey.values().stream().distinct()
+        // Each stable ID is indexed already. Avoid scanning and normalizing the entire
+        // region list for each record of a full snapshot while holding the lifecycle lock.
+        List<RegionRecord> previous = stableKeys.stream().map(regionsByKey::get)
+                .filter(java.util.Objects::nonNull).distinct()
                 .filter(region -> sharesStableRegionKey(region, stableKeys)).toList();
         if (!previous.isEmpty()) {
             regionsByKey.entrySet().removeIf(entry -> previous.contains(entry.getValue()));
@@ -1291,8 +1318,8 @@ public final class RegionDataService {
                 if (json.getBytes(StandardCharsets.UTF_8).length > 8 * 1024 * 1024) return;
                 Path cacheRoot = file.getParent().getFileName().toString().equals("api")
                         ? file.getParent().getParent() : file.getParent();
-                writePermit.commitIo(() -> de.ottoextra.privacy.CacheBudget.write(cacheRoot, file,
-                        json.getBytes(StandardCharsets.UTF_8).length, () -> {
+                de.ottoextra.privacy.CacheBudget.write(cacheRoot, file,
+                        json.getBytes(StandardCharsets.UTF_8).length, () -> writePermit.commitIo(() -> {
                     try {
                         Files.writeString(tmp, json, StandardCharsets.UTF_8);
                         try {

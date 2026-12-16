@@ -3,7 +3,9 @@ package de.ottoextra.privacy;
 import de.ottoextra.config.OttoExtraPaths;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 
 /** No automatic removal of existing user data. At the quota, cache writes stop until cleanup. */
@@ -26,23 +28,22 @@ public final class CacheBudget {
                     throw new IOException("Cache path leaves storage directory");
             }
         }
-        long total = bytes;
-        int count = 0;
         if (Files.exists(root)) {
-            try (var files = Files.walk(root)) {
-                var iterator = files.iterator();
-                while (iterator.hasNext()) {
-                    Path path = iterator.next();
-                    if (Files.isSymbolicLink(path)) throw new IOException("Linked cache path");
-                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            // Reuse the walker's metadata instead of stat-ing every cached file three more times.
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                long total = bytes;
+                int count;
+                @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                    if (attrs.isSymbolicLink()) throw new IOException("Linked cache path");
+                    if (attrs.isRegularFile()) {
                         if (++count >= MAX_FILES) throw new IOException("Cache file quota reached");
-                        if (!path.equals(normalized)) total += Files.size(path);
+                        if (!path.equals(normalized)) total += attrs.size();
                         if (total > MAX_BYTES) throw new IOException("Cache byte quota reached");
                     }
+                    return FileVisitResult.CONTINUE;
                 }
-            }
+            });
         }
-        if (total > MAX_BYTES) throw new IOException("Cache byte quota reached");
         write.run();
     }
 }

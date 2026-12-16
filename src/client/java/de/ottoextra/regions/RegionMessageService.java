@@ -103,7 +103,7 @@ public final class RegionMessageService {
         if (data == null) {
             return;
         }
-        data.requestRegionDetail(name);
+        data.prefetchRegion(name);
         if (banners != null) {
             banners.bannerForRegion(data, name);
         }
